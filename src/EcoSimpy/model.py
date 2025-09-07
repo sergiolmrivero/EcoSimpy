@@ -15,10 +15,10 @@ import random as rnd
 import time
 
 
-from agent import AgentPopulationCreator, AgentCreator
-from observer import ObserverCreator
-from schedule import ScheduleCreator
-from space import SpaceCreator
+from .agent import AgentPopulationCreator, AgentCreator
+from .observer import ObserverCreator
+from .schedule import ScheduleCreator
+from .space import SpaceCreator
 
 
 class Model:

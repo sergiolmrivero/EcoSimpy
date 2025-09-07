@@ -9,8 +9,8 @@ import os
 import json
 import sys
 import datetime as dt
-from model import Model
-from scenario import Scenario, ScenarioCreator
+from .model import Model
+from .scenario import Scenario, ScenarioCreator
 
 
 

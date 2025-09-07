@@ -14,7 +14,7 @@ import concurrent.futures
 import numpy as np
 # import yappi #using to profile code
 
-from  agentVars import AgentVarsCreator
+from  .agentVars import AgentVarsCreator
 
 
 class Scenario(object):
