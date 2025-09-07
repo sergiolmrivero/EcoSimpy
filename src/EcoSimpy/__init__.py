@@ -38,4 +38,5 @@ from .simulation import Simulation
 # Space-related classes
 from .space import Space, SpaceCreator
 
-
+# Utils
+from .make_config_json import make_config_json

@@ -18,7 +18,8 @@ from .scenario import Scenario, ScenarioCreator
 class Simulation(object):
     """This class implements a simulation"""
 
-    def __init__(self, app_dir, config_file, model_file, scenarios_file):
+    def __init__(self, app_dir, config_file, clean_run=True):
+
         """ Initialize a Simulation """
         if os.name == 'nt':
             self.simulation_config_file = app_dir + config_file
@@ -38,14 +39,16 @@ class Simulation(object):
         self.path_to_model = self.simulation_config['paths']['models']
         self.path_to_scenarios = self.simulation_config['paths']['scenarios']
         self.path_to_runs = self.simulation_config['paths']['runs']
+        self.model_file = self.simulation_config["files"]["model"]
+        self.scenarios_file = self.simulation_config["files"]["scenarios"]
 
-        self.model_file = self.path_to_model + model_file
-        self.scenarios_file = self.path_to_scenarios + scenarios_file
 
-
-        # # Read the simulation configuration file
-        # with open(self.config_file) as read_file:
-        #     self.simulation_config = json.load(read_file)
+        # Remove CSV files in the 'runs' directory
+        if clean_run:
+            if os.path.exists(self.path_to_runs):
+                for file in os.listdir(self.path_to_runs):
+                    if file.endswith(".csv"):
+                        os.remove(os.path.join(self.path_to_runs, file))
 
         # Initialize the model from a json file
         with open(self.model_file) as read_file:
@@ -179,5 +182,6 @@ class Simulation(object):
                                      observer_name,
                                       self.now, '.csv'])
             observer.save_dataframe(self.filename)
+            print(f"Observer data saved to {self.filename}")
 
 
