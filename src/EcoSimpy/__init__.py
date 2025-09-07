@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-Python Economic ABM
+EcoSimpy
 
-This is an abm engine for economic simulation in python
+ABM engine for economic simulation in python
 
 """
 import datetime
 
-__title__ = 'kernel'
-__version__ = '0.0.5'
+__title__ = 'EcoSimpy'
+__version__ = '0.0.1'
 __license__ = 'GPL-3.0'
-__copyright__ = 'Copyright %s Ecos_p Team' % datetime.date.today().year
+__copyright__ = 'Copyright %s Sergio Rivero' % datetime.date.today().year
 
 
