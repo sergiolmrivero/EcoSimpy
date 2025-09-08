@@ -50,3 +50,12 @@ def make_config_json(target_dir):
 
     print(f"config.json generated successfully at {config_path}")
     return True
+
+
+
+def generate_config_file():
+    """Generate the config.json file in the current directory
+    """
+    current_dir = os.getcwd()
+    make_config_json(current_dir)
+    print(f"Generated config.json file at {current_dir}/config.json")

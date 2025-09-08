@@ -39,4 +39,4 @@ from .simulation import Simulation
 from .space import Space, SpaceCreator
 
 # Utils
-from .make_config_json import make_config_json
+from .make_config_json import make_config_json, generate_config_file
