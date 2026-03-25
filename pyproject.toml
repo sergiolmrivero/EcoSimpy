@@ -13,7 +13,8 @@ dependencies = [
     "scipy",
     "tqdm",
     "datetime",
-    "sortedcontainers"
+    "sortedcontainers",
+    "altair"
 ]
 
 [build-system]
