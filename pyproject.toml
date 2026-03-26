@@ -3,7 +3,22 @@ name = "EcoSimpy"
 version = "0.0.1"
 description = "ABM Engine for economic simulation in Python"
 readme = "README.md"
+license = { file = "LICENSE" }
 requires-python = ">=3.12"
+authors = [
+    { name = "Sergio Rivero", email = "sergiolmrivero@gmail.com" }
+]
+keywords = ["ABM", "agent-based model", "economics", "simulation", "Python"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
     "requests",
     "numpy",
@@ -12,14 +27,21 @@ dependencies = [
     "seaborn",
     "scipy",
     "tqdm",
-    "datetime",
     "sortedcontainers",
     "altair"
 ]
 
+[project.urls]
+Homepage = "https://github.com/sergiolmrivero/EcoSimpy"
+Repository = "https://github.com/sergiolmrivero/EcoSimpy"
+"Bug Tracker" = "https://github.com/sergiolmrivero/EcoSimpy/issues"
+
 [build-system]
 requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
