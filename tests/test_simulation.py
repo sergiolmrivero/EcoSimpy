@@ -19,18 +19,18 @@ from unittest.mock import MagicMock, patch, call
 # Helpers / fixtures
 # ===========================================================================
 
-def _make_config(tmp_path, model_file, scenarios_file, runs_dir):
+def _make_config(tmp_path, runs_dir, models_dir=None, scenarios_dir=None):
     """Write a minimal simulation config JSON and return its path."""
+    if models_dir is None:
+        models_dir = tmp_path / "models"
+    if scenarios_dir is None:
+        scenarios_dir = tmp_path / "scenarios"
     config = {
         "paths": {
             "app": str(tmp_path),
-            "models": str(tmp_path / "models"),
-            "scenarios": str(tmp_path / "scenarios"),
+            "models": str(models_dir) + "/",
+            "scenarios": str(scenarios_dir) + "/",
             "runs": str(runs_dir),
-        },
-        "files": {
-            "model": str(model_file),
-            "scenarios": str(scenarios_file),
         },
     }
     cfg_path = tmp_path / "sim_config.json"
@@ -95,11 +95,15 @@ def sim_factory(tmp_path):
 
         runs_dir = tmp_path / "runs"
         runs_dir.mkdir(exist_ok=True)
-        model_file = tmp_path / "model.json"
+        models_dir = tmp_path / "models"
+        models_dir.mkdir(exist_ok=True)
+        scenarios_dir = tmp_path / "scenarios"
+        scenarios_dir.mkdir(exist_ok=True)
+        model_file = models_dir / "model.json"
         model_file.write_text(json.dumps(_make_model_defs(agents)))
-        scenarios_file = tmp_path / "scenarios.json"
+        scenarios_file = scenarios_dir / "scenarios.json"
         scenarios_file.write_text(json.dumps(_make_scenarios_defs(agents_init)))
-        cfg_path = _make_config(tmp_path, model_file, scenarios_file, runs_dir)
+        cfg_path = _make_config(tmp_path, runs_dir, models_dir, scenarios_dir)
 
         mock_scenario = MagicMock()
         mock_scenarios_factory = MagicMock()
@@ -153,11 +157,15 @@ class TestInitialisation:
 
         runs_dir = tmp_path / "runs"
         runs_dir.mkdir()
-        model_file = tmp_path / "model.json"
+        models_dir = tmp_path / "models"
+        models_dir.mkdir()
+        scenarios_dir = tmp_path / "scenarios"
+        scenarios_dir.mkdir()
+        model_file = models_dir / "model.json"
         model_file.write_text(json.dumps(_make_model_defs([])))
-        scenarios_file = tmp_path / "scenarios.json"
+        scenarios_file = scenarios_dir / "scenarios.json"
         scenarios_file.write_text(json.dumps(_make_scenarios_defs({})))
-        cfg_path = _make_config(tmp_path, model_file, scenarios_file, runs_dir)
+        cfg_path = _make_config(tmp_path, runs_dir, models_dir, scenarios_dir)
 
         mock_sc_factory = MagicMock()
         mock_sc_factory.scenarios = {}
@@ -398,11 +406,15 @@ class TestCleanRun:
         keep_file = runs_dir / "keep.txt"
         keep_file.write_text("keep")
 
-        model_file = tmp_path / "model.json"
+        models_dir = tmp_path / "models"
+        models_dir.mkdir()
+        scenarios_dir = tmp_path / "scenarios"
+        scenarios_dir.mkdir()
+        model_file = models_dir / "model.json"
         model_file.write_text(json.dumps(_make_model_defs([])))
-        scenarios_file = tmp_path / "scenarios.json"
+        scenarios_file = scenarios_dir / "scenarios.json"
         scenarios_file.write_text(json.dumps(_make_scenarios_defs({})))
-        cfg_path = _make_config(tmp_path, model_file, scenarios_file, runs_dir)
+        cfg_path = _make_config(tmp_path, runs_dir, models_dir, scenarios_dir)
 
         mock_sc_factory = MagicMock()
         mock_sc_factory.scenarios = {}
@@ -423,11 +435,15 @@ class TestCleanRun:
         csv_file = runs_dir / "output.csv"
         csv_file.write_text("data")
 
-        model_file = tmp_path / "model.json"
+        models_dir = tmp_path / "models"
+        models_dir.mkdir()
+        scenarios_dir = tmp_path / "scenarios"
+        scenarios_dir.mkdir()
+        model_file = models_dir / "model.json"
         model_file.write_text(json.dumps(_make_model_defs([])))
-        scenarios_file = tmp_path / "scenarios.json"
+        scenarios_file = scenarios_dir / "scenarios.json"
         scenarios_file.write_text(json.dumps(_make_scenarios_defs({})))
-        cfg_path = _make_config(tmp_path, model_file, scenarios_file, runs_dir)
+        cfg_path = _make_config(tmp_path, runs_dir, models_dir, scenarios_dir)
 
         mock_sc_factory = MagicMock()
         mock_sc_factory.scenarios = {}
@@ -445,11 +461,15 @@ class TestCleanRun:
         runs_dir = tmp_path / "nonexistent_runs"
         # intentionally NOT created
 
-        model_file = tmp_path / "model.json"
+        models_dir = tmp_path / "models"
+        models_dir.mkdir()
+        scenarios_dir = tmp_path / "scenarios"
+        scenarios_dir.mkdir()
+        model_file = models_dir / "model.json"
         model_file.write_text(json.dumps(_make_model_defs([])))
-        scenarios_file = tmp_path / "scenarios.json"
+        scenarios_file = scenarios_dir / "scenarios.json"
         scenarios_file.write_text(json.dumps(_make_scenarios_defs({})))
-        cfg_path = _make_config(tmp_path, model_file, scenarios_file, runs_dir)
+        cfg_path = _make_config(tmp_path, runs_dir, models_dir, scenarios_dir)
 
         mock_sc_factory = MagicMock()
         mock_sc_factory.scenarios = {}

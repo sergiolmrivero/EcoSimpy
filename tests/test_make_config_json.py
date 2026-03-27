@@ -120,23 +120,14 @@ class TestMakeConfigJson:
         assert "Version" in data
         assert "License" in data
         assert "paths" in data
-        assert "files" in data
 
     def test_paths_section_has_all_keys(self, tmp_path):
         from EcoSimpy.make_config_json import make_config_json
         make_config_json(str(tmp_path))
         with open(tmp_path / "config.json") as f:
             data = json.load(f)
-        for key in ("app", "models", "scenarios", "runs", "results", "analisys"):
+        for key in ("app", "models", "scenarios", "runs", "results", "analisys", "models", "scenarios"):
             assert key in data["paths"], f"Missing paths key: {key}"
-
-    def test_files_section_has_model_and_scenarios(self, tmp_path):
-        from EcoSimpy.make_config_json import make_config_json
-        make_config_json(str(tmp_path))
-        with open(tmp_path / "config.json") as f:
-            data = json.load(f)
-        assert "model" in data["files"]
-        assert "scenarios" in data["files"]
 
     def test_app_path_matches_target_dir(self, tmp_path):
         from EcoSimpy.make_config_json import make_config_json
@@ -144,20 +135,6 @@ class TestMakeConfigJson:
         with open(tmp_path / "config.json") as f:
             data = json.load(f)
         assert data["paths"]["app"] == os.path.abspath(str(tmp_path))
-
-    def test_model_file_path_ends_with_model_json(self, tmp_path):
-        from EcoSimpy.make_config_json import make_config_json
-        make_config_json(str(tmp_path))
-        with open(tmp_path / "config.json") as f:
-            data = json.load(f)
-        assert data["files"]["model"].endswith("model.json")
-
-    def test_scenarios_file_path_ends_with_scenarios_json(self, tmp_path):
-        from EcoSimpy.make_config_json import make_config_json
-        make_config_json(str(tmp_path))
-        with open(tmp_path / "config.json") as f:
-            data = json.load(f)
-        assert data["files"]["scenarios"].endswith("scenarios.json")
 
     def test_paths_are_absolute(self, tmp_path):
         from EcoSimpy.make_config_json import make_config_json
@@ -172,7 +149,7 @@ class TestMakeConfigJson:
         make_config_json(str(tmp_path))
         with open(tmp_path / "config.json") as f:
             data = json.load(f)
-        assert data["Version"] == "0.0.1"
+        assert data["Version"] == "0.0.2"
 
     def test_no_file_written_when_dir_missing(self, tmp_path):
         from EcoSimpy.make_config_json import make_config_json

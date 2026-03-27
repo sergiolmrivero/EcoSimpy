@@ -29,7 +29,7 @@ def make_config_json(target_dir=None):
 
     config = {
         "Description": "Configuration file for EcoSimpy simulation",
-        "Version": "0.0.1",
+        "Version": "0.0.2",
         "License": "GPL-3.0",
         "paths":{
             "app": base_dir,
