@@ -14,11 +14,13 @@ def get_path_connector():
     return "\\" if os.name == "nt" else "/"
 
 
-def make_config_json(target_dir):
+def make_config_json(target_dir=None):
     """
     Generate a config.json file in the given directory if it exists.
     :param target_dir: Directory where config.json will be generated
     """
+    if target_dir is None:
+        target_dir = os.getcwd()
     base_dir = os.path.abspath(target_dir)
     if not os.path.isdir(base_dir):
         print(f"Directory does not exist: {base_dir}")
@@ -31,15 +33,11 @@ def make_config_json(target_dir):
         "License": "GPL-3.0",
         "paths":{
             "app": base_dir,
-            "models": get_abs_path(base_dir, "models") + path_connector,
-            "scenarios": get_abs_path(base_dir, "scenarios") + path_connector,
             "runs": get_abs_path(base_dir, "runs") + path_connector,
             "results": get_abs_path(base_dir, "results") + path_connector,
-            "analisys": get_abs_path(base_dir, "analisys") + path_connector
-        },
-        "files": {
-            "model": get_abs_path(base_dir, "models") + path_connector + "model.json",
-            "scenarios": get_abs_path(base_dir, "scenarios") + path_connector + "scenarios.json"
+            "analisys": get_abs_path(base_dir, "analisys") + path_connector,
+            "models": get_abs_path(base_dir, "models") + path_connector,
+            "scenarios": get_abs_path(base_dir, "scenarios") + path_connector
         }
     }
 

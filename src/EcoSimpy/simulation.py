@@ -18,13 +18,19 @@ from .scenario import Scenario, ScenarioCreator
 class Simulation(object):
     """This class implements a simulation"""
 
-    def __init__(self, app_dir, config_file, clean_run=True):
+    def __init__(self, 
+                 app_dir, 
+                 config_file="config.json", 
+                 model_file="model.json", 
+                 scenarios_file="scenarios.json", 
+                 clean_run=True):
 
         """ Initialize a Simulation """
         if os.name == 'nt':
             self.simulation_config_file = app_dir + config_file
         else:
             self.simulation_config_file = app_dir + "/" + config_file
+            print(f"Simulation config file path: {self.simulation_config_file}")
 
         with open(self.simulation_config_file) as read_file:
             self.simulation_config = json.load(read_file)
@@ -39,8 +45,17 @@ class Simulation(object):
         self.path_to_model = self.simulation_config['paths']['models']
         self.path_to_scenarios = self.simulation_config['paths']['scenarios']
         self.path_to_runs = self.simulation_config['paths']['runs']
-        self.model_file = self.simulation_config["files"]["model"]
-        self.scenarios_file = self.simulation_config["files"]["scenarios"]
+        self.model_path = self.simulation_config["paths"]["models"]
+        self.scenarios_path = self.simulation_config["paths"]["scenarios"]
+
+
+        # Handle Windows and Unix-like systems (Linux/MacOS)
+        if os.name == 'nt':  # Windows
+            self.model_file = os.path.join(self.model_path, model_file)
+            self.scenarios_file = os.path.join(self.scenarios_path, scenarios_file)
+        else:  # Linux/MacOS
+            self.model_file = self.model_path + model_file
+            self.scenarios_file = self.scenarios_path + scenarios_file
 
 
         # Remove CSV files in the 'runs' directory
