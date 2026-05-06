@@ -15,7 +15,6 @@ import random as rnd
 import time
 
 
-from .agent import AgentPopulationCreator, AgentCreator
 from .observer import ObserverCreator
 from .schedule import ScheduleCreator
 from .space import SpaceCreator
@@ -28,7 +27,9 @@ class Model:
     Creates all objects in the Simulation
     """
 
-    def __init__(self, simulation, json_model_defs, observers_def, agents_to_create, path_to_runs):
+    def __init__(self, simulation, json_model_defs, 
+                 observers_def, agents_to_create, 
+                 path_to_runs):
         """Load the definitions of the json file"""
         self.seed = time.time()
         self.random = rnd.Random(self.seed)
@@ -46,6 +47,12 @@ class Model:
 
         self.create_schedule(self.schedule_def)
         self.create_spaces()
+        
+        # Create Agents and include them in the model
+        #self.create_agents()
+
+
+
         self.create_observers(observers_def, path_to_runs)
 
 
@@ -63,49 +70,51 @@ class Model:
         self.spaces_factory = SpaceCreator(self, self.spaces_def)
         self.spaces = self.spaces_factory.spaces
         
-    def create_agents(self):
-        """
-        Access the AgentFactory (AgentPopulationCreator).
-        Create the agents from the list of agents provided
-        The list of agents (agents_to_create) is composed
-        by the agents included in the "agents_init" part of 
-        the scenarios file
-        """
-        self.agents_original_def = self.json_defs['agents']
-        self.agents_def = []
+    # def create_agents(self):
+    #     """
+    #     Access the AgentFactory (AgentPopulationCreator).
+    #     Create the agents from the list of agents provided
+    #     The list of agents (agents_to_create) is composed
+    #     by the agents included in the "agents_init" part of 
+    #     the scenarios file
+    #     """
+    #     self.agents_original_def = self.json_defs['agents']
+    #     self.agents_def = []
 
-        for an_agent_def in self.agents_original_def:
+    #     for an_agent_def in self.agents_original_def:
 
-            agent_class = an_agent_def["agent_type"]
-            if agent_class in self.agents_to_create:
-                self.agents_def.append(an_agent_def)
+    #         agent_class = an_agent_def["agent_type"]
+    #         if agent_class in self.agents_to_create:
+    #             self.agents_def.append(an_agent_def)
 
         
+    #     self.agents_pop = AgentPopulationCreator(self.simulation, self,
+    #                                              self.agents_def)
+
+    #     self.agents = self.agents_pop.agents
+    #     self.agents_by_type = self.agents_pop.agents_by_type
 
 
-        self.agents_pop = AgentPopulationCreator(self.simulation, self,
-                                                 self.agents_def)
 
-        self.agents = self.agents_pop.agents
-        self.agents_by_type = self.agents_pop.agents_by_type
+    # def create_one_agent(self, agent_type):
+    #     """
+    #     Create one agent and include it in the model
+    #     """
+    #     try:
+    #         self.an_agent_def = self.json_defs['agents'][agent_type]
+    #     except KeyError:
+    #         print(agent_type, ' not defined in the json file')
 
-    def create_one_agent(self, agent_type):
-        """
-        Create one agent and include it in the model
-        """
-        try:
-            self.an_agent_def = self.json_defs['agents'][agent_type]
-        except KeyError:
-            print(agent_type, ' not defined in the json file')
-
-        self.an_agent_number = self.agents_of_type_number(agent_type) + 1
+    #     self.an_agent_number = self.agents_of_type_number(agent_type) + 1
         
-        self.an_agent_creator = AgentCreator(self.simulation, self,
-                                                 self.an_agent_def,
-                                                 self.an_agent_number)    
-        self.new_agent = self.an_agent_creator.new_agent
-        self.simulation.active_scenario.initialize_one_agent_vars(agent_type,self.new_agent)
-        self.enter_model(self.new_agent.name, self.new_agent)
+    #     self.an_agent_creator = AgentCreator(self.simulation, 
+    #                                          self,
+    #                                          self.active_scenario                                              self.active_scenario,
+    #                                          self.an_agent_def,
+    #                                              self.an_agent_number)    
+    #     self.new_agent = self.an_agent_creator.new_agent
+    #     self.simulation.active_scenario.initialize_one_agent_vars(agent_type,self.new_agent)
+    #     self.enter_model(self.new_agent.name, self.new_agent)
 
 
     def create_observers(self, observers_def, path_to_runs):
@@ -137,7 +146,7 @@ class Model:
             del self.agents_by_type[agent.type][agent_name]
         except KeyError:
             print("There is no agent named", agent_name,
-                  " in the model ")
+                  " in the model (model.py)")
 
     def agents_of_type(self, agent_type):
         """ Returns a dict with the agents with an specific type """
