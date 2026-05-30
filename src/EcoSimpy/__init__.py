@@ -8,7 +8,7 @@ ABM engine for economic simulation in python
 import datetime
 
 __title__ = 'EcoSimpy'
-__version__ = '0.0.3'
+__version__ = '0.0.4'
 __license__ = 'GPL-3.0'
 __copyright__ = 'Copyright %s Sergio Rivero' % datetime.date.today().year
 

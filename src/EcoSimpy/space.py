@@ -7,13 +7,14 @@ from collections import OrderedDict
 
 class Space(object):
     """ The space class """
-    def __init__(self, model, name,
+    def __init__(self, simulation, name,
                 # actions_set_file,
                 # action_class,
                  variables = None):
         """ Initialize Space Class """
 
-        self.model = model
+        self.simulation = simulation
+        self.model = simulation 
         self.name = name
         #self.actions_set_file = actions_set_file
         #self.action_class = action_class
@@ -63,7 +64,7 @@ class SpaceCreator(object):
     This is the general Space class implementation
     Space implemented subclass must be used
     """
-    def __init__(self, model, spaces_def):
+    def __init__(self, simulation, spaces_def):
         """
         The init method for space class creation
         Must be referred in the space subclass creation (using super)
@@ -72,7 +73,7 @@ class SpaceCreator(object):
         #sys.path.insert(0, self.simulation_folder)
         self.sps = importlib.import_module("spaces")
         self.spaces = dict()
-        self.spaces_model = model
+        self.spaces_simulation = simulation
         self.space_class = ""
         for space_def in spaces_def:
             self.space_type = space_def['space_type']
@@ -81,7 +82,7 @@ class SpaceCreator(object):
             try:
                 a_space = "self.sps" + "." + self.space_type
                 self.space_class = eval(a_space)
-                self.new_space = self.space_class(self.spaces_model,
+                self.new_space = self.space_class(self.spaces_simulation,
                                                   self.space_name,
                                                   self.space_variables)
                 self.spaces[self.space_name] = self.new_space

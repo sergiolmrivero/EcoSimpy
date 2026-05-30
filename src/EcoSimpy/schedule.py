@@ -72,8 +72,6 @@ class PoolSchedule(Schedule):
                     agent.dev_step(self.step)
                 for space_name, space in self.model.spaces.items():
                     space.update()
-                for observer_name, observer in self.model.agent_observers.items():
-                    observer.observe(self.step)
         else:
             raise Exception(step_unit,
                             "is not valid as step unity")
@@ -85,6 +83,11 @@ class MixedSchedule(Schedule):
         """ Mixed schedule initialization """
         super().__init__(name, model)
         self.run_nr = " "
+        self.step = 0
+
+    def get_step(self):
+        """ Returns the step of the schedule """
+        return self.step
 
     def execute(self, scenario_name,
                 step_unit,
@@ -102,12 +105,10 @@ class MixedSchedule(Schedule):
                     agent.dev_step(this_step)
                 for space in self.model.mixed_spaces():
                     space.update()
-                for observer_name, observer in self.model.agent_observers.items():
-                    observer.observe(this_step)
         else:
             raise Exception(step_unit,
                             "is not valid as step unity")
-
+        
 
 
 """

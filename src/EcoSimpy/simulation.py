@@ -12,7 +12,6 @@ import random as rnd
 import datetime as dt
 import time
 
-#from .model import Model
 from .schedule import ScheduleCreator
 from .scenario import ScenarioCreator
 from .agent import AgentPopulationCreator
@@ -184,6 +183,8 @@ class Simulation(object):
 
 
 
+
+#### Observer Creation
     def create_observers(self, observers_def, path_to_runs):
         """
         Access the ObserverFactory (ObserverCreator).
@@ -191,13 +192,14 @@ class Simulation(object):
         """
         self.agent_observers = {}
         self.agent_observers_def = observers_def
-        self.agent_observers_pop = ObserverCreator(self, self,
-                                                   self.agent_observers_def, path_to_runs)
+        self.agent_observers_pop = ObserverCreator(self,
+                                                   self.agent_observers_def, 
+                                                   path_to_runs)
         self.agent_observers = self.agent_observers_pop.observers
+        self.observers_by_agent = self.agent_observers_pop.observers_by_agent   
 
 
 
-#### Observer Creation
     def generate_observers_def(self):
         """Generates the observers definition list
         """

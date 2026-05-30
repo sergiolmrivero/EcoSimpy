@@ -98,6 +98,16 @@ class DiscreteEventAgent(Agent):
         self.my_step = this_step
         if self.alive:
             self.step()
+            self.inform_observers()
+
+
+    def inform_observers(self):
+        """ Inform the observers of the agent """
+        for observer in self.simulation.observers_by_agent.get(self.type, {}).values():
+            observer.observe(self.my_step, self)
+    
+
+
        
     def step(self):
         """ Dev Agent standard step - can be specialized by subclass
