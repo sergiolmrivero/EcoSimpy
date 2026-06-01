@@ -16,6 +16,7 @@ class Agent(object):
         self.type = agent_def['agent_type']
         self.name = agent_def['agent_prefix'] + '_' + str(agent_number)
         self.simulation = simulation
+        self.model = simulation 
         self.active_scenario = scenario
         self.spaces = dict()
         self.alive = True
