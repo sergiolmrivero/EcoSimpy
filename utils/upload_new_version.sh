@@ -78,4 +78,4 @@ EOF
 # ------------------------------------------------------------------ upload
 echo "Uploading EcoSimpy $VERSION to $REPOSITORY: ${FILES[*]}"
 "$PYTHON" -m twine check "${FILES[@]}"
-"$PYTHON" -m twine upload --repository "$REPOSITORY" --non-interactive "${FILES[@]}"
+"$PYTHON" -m twine upload --repository "$REPOSITORY" --non-interactive --verbose "${FILES[@]}"

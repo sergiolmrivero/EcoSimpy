@@ -22,6 +22,7 @@ from .scenarioFormat import (normalize_scenarios_defs, normalize_scenarios,
 from .agent import AgentPopulationCreator
 from .space import SpaceCreator
 from .observer import ObserverCreator
+from .entityVars import EntityVar
 from EcoSimpy import agent
 
 
@@ -409,6 +410,28 @@ class Simulation(object):
         self.agents_by_type = self.agents_pop.get_all_agents_by_type()
         self.agents_by_role = self.agents_pop.get_all_agents_by_role()
 
+        self.create_agents_vars()
+
+    def create_agents_vars(self):
+        """
+        Creates the variables of each agent from agents_init
+        (scenarios.json), using agents_by_type to find the agents
+        of each agent_type. Each agent receives its own generated value.
+        """
+        for agent_type, vars_def in self.agents_init_dict.items():
+            agents = self.agents_by_type.get(agent_type)
+            if not agents:
+                print(f"There is no agent of type {agent_type} in the Simulation (simulation.py)")
+                continue
+            agent_vars = [EntityVar(var_name,
+                                    var.get('var_type', 'deterministic'),
+                                    var.get('var_dist'),
+                                    var.get('var_value'))
+                          for var_name, var in normalize_vars(vars_def, agent_type).items()]
+            for agent in agents.values():
+                for var in agent_vars:
+                    agent.create_var(var.name, var.generate_value())
+
 
 
     def agents_of_type(self, agent_type):
@@ -510,6 +533,27 @@ class Simulation(object):
 
         self.spaces_factory = SpaceCreator(self, self.spaces_def)
         self.spaces = self.spaces_factory.spaces
+
+        self.create_spaces_vars()
+
+    def create_spaces_vars(self):
+        """
+        Creates the variables of each space in self.spaces from
+        spaces_init (scenarios.json). A spaces_init entry may be keyed
+        by the space name or by the space type; the name has precedence.
+        """
+        for space_name, space in self.spaces.items():
+            vars_def = self.spaces_init.get(space_name)
+            if vars_def is None:
+                vars_def = self.spaces_init.get(space.type)
+            if vars_def is None:
+                continue
+            for var_name, var in normalize_vars(vars_def, space_name).items():
+                space_var = EntityVar(var_name,
+                                      var.get('var_type', 'deterministic'),
+                                      var.get('var_dist'),
+                                      var.get('var_value'))
+                space.create_var(space_var.name, space_var.generate_value())
 
 
     def mixed_spaces(self):
