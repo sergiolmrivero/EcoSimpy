@@ -21,6 +21,7 @@ writes the observed variables to **parquet** files.
 - [Execution flow](#execution-flow)
 - [Modules](#modules)
 - [Tests](#tests)
+- [Publishing to PyPI](#publishing-to-pypi)
 - [License](#license)
 
 ---
@@ -131,6 +132,23 @@ From the repository root:
 ```bash
 pytest
 ```
+
+---
+
+
+## Publishing to PyPI
+
+1. In `pyproject.toml`, update `project.version` (for example `0.1.1`).
+2. In PyPI, configure **Trusted Publisher** for this repository/workflow:
+   - **Owner:** `sergiolmrivero`
+   - **Repository:** `EcoSimpy`
+   - **Workflow:** `publish-pypi.yml`
+   - **Environment name:** `pypi`
+3. Create a GitHub Release with tag `vX.Y.Z` matching `project.version`.
+
+When the release is published, `.github/workflows/publish-pypi.yml` builds the package, validates `dist/*` with `twine check`, and publishes to `pypi.org` using OIDC (no API token required).
+
+You can also trigger it manually in **Actions → Publish Python package to PyPI**.
 
 ---
 
