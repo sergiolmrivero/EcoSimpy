@@ -4,6 +4,8 @@ Definition of the class Schedule
 """
 from tqdm import trange
 
+from .modelFormat import normalize_schedule
+
 
 class Schedule(object):
     """ Schedule Class """
@@ -71,7 +73,7 @@ class PoolSchedule(Schedule):
                 for agent_name, agent in self.model.agents.items():
                     agent.dev_step(self.step)
                 for space_name, space in self.model.spaces.items():
-                    space.update()
+                    space.dev_update(self.step)
         else:
             raise Exception(step_unit,
                             "is not valid as step unity")
@@ -104,7 +106,7 @@ class MixedSchedule(Schedule):
                 for agent in self.model.mixed_agents():
                     agent.dev_step(this_step)
                 for space in self.model.mixed_spaces():
-                    space.update()
+                    space.dev_update(this_step)
         else:
             raise Exception(step_unit,
                             "is not valid as step unity")
@@ -124,9 +126,10 @@ class ScheduleCreator(object):
     """ Schedule Generator - Schedule Implemented Subclass must be used """
     def __init__(self, model, schedule_def):
         self.model = model
-        for schedule in schedule_def:
+        # Accepts the old list of schedules or the new dict {name: schedule}
+        for schedule_name, schedule in normalize_schedule(schedule_def).items():
             self.schedule_type = schedule['schedule_type']
-            self.schedule_name = schedule['schedule_name']
+            self.schedule_name = schedule_name
             self.schedule_model = self.model
             try:
                 a_schedule = self.schedule_type

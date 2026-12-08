@@ -14,6 +14,10 @@ import time
 
 from .schedule import ScheduleCreator
 from .scenario import ScenarioCreator
+from .modelFormat import (normalize_model_defs, normalize_agents,
+                          normalize_spaces)
+from .scenarioFormat import (normalize_scenarios_defs, normalize_scenarios,
+                             normalize_vars)
 from .agent import AgentPopulationCreator
 from .space import SpaceCreator
 from .observer import ObserverCreator
@@ -96,16 +100,20 @@ class Simulation(object):
         if clean_run:
             if os.path.exists(self.path_to_runs):
                 for file in os.listdir(self.path_to_runs):
-                    if file.endswith(".csv"):
+                    if file.endswith((".csv", ".parquet")):
                         os.remove(os.path.join(self.path_to_runs, file))
 
         # Initialize the model from a json file
+        # Both the old (lists) and the new (dicts) formats are accepted;
+        # the definitions are kept in the new format from here on
         with open(self.model_file) as read_file:
-            self.json_model_defs = json.load(read_file)
+            self.json_model_defs = normalize_model_defs(json.load(read_file))
 
         # Initialize the simulation from a json file
+        # Both the old (lists) and the new (dicts) formats are accepted;
+        # the definitions are kept in the new format from here on
         with open(self.scenarios_file) as read_file:
-            self.json_scenarios_defs = json.load(read_file)
+            self.json_scenarios_defs = normalize_scenarios_defs(json.load(read_file))
 
 
         sys.path.insert(0, self.path_to_app)
@@ -133,12 +141,26 @@ class Simulation(object):
         simulation schedule using the factory pattern.
         """
 
+        if not isinstance(self.json_model_defs, dict):
+            raise ValueError("Model definitions are not loaded or invalid.")
+
+        if not isinstance(self.json_scenarios_defs, dict):
+            raise ValueError("Scenario definitions are not loaded or invalid.")
+
         # Simulation Name
-        self.name = self.json_model_defs["simulation_name"]
-        self.agents_list = self.json_model_defs['agents']
-        self.agents_init_dict = self.json_scenarios_defs["scenarios"][0]["agents_init"]
-        self.model_name = self.json_model_defs['model_name']
-        self.schedule_def = self.json_model_defs['schedule']
+        self.name = self.json_model_defs.get("simulation_name")
+        self.agents_list = list(normalize_agents(self.json_model_defs.get('agents')).values())
+
+        scenarios = normalize_scenarios(self.json_scenarios_defs.get("scenarios"))
+        if not scenarios:
+            raise ValueError("No scenarios found in scenario definitions.")
+        first_scenario = next(iter(scenarios.values()))
+        self.agents_init_dict = first_scenario.get("agents_init", {})
+
+        self.spaces_init = first_scenario.get('spaces_init', {})
+
+        self.model_name = self.json_model_defs.get('model_name')
+        self.schedule_def = self.json_model_defs.get('schedule')
 
 
 
@@ -147,7 +169,11 @@ class Simulation(object):
         self.spaces = dict()
         self.agents = dict()
         self.agents_by_type = dict()
+        self.observers = dict()
         self.agent_observers = dict()
+        self.space_observers = dict()
+        self.observers_by_agent = dict()
+        self.observers_by_space = dict()
 
         # Generates the observers definition list
         self.generate_observers_def()
@@ -190,13 +216,18 @@ class Simulation(object):
         Access the ObserverFactory (ObserverCreator).
         Create the Observers
         """
-        self.agent_observers = {}
-        self.agent_observers_def = observers_def
-        self.agent_observers_pop = ObserverCreator(self,
-                                                   self.agent_observers_def, 
-                                                   path_to_runs)
-        self.agent_observers = self.agent_observers_pop.observers
-        self.observers_by_agent = self.agent_observers_pop.observers_by_agent   
+        self.observers_def = observers_def
+        self.observers_pop = ObserverCreator(self,
+                                             self.observers_def,
+                                             path_to_runs)
+        self.observers = self.observers_pop.observers
+        self.agent_observers = self.observers_pop.agent_observers
+        self.space_observers = self.observers_pop.space_observers
+        self.observers_by_agent = self.observers_pop.observers_by_agent
+        self.observers_by_space = self.observers_pop.observers_by_space
+        # kept for compatibility with code that used the old attribute names
+        self.agent_observers_def = self.observers_def
+        self.agent_observers_pop = self.observers_pop
 
 
 
@@ -207,7 +238,7 @@ class Simulation(object):
         self.agent_observable_var = []
 
         for an_agent in self.agents_list:
-            if an_agent["has_observer"]:
+            if an_agent.get("has_observer", False):
                 observer_agent = an_agent["agent_type"]
                 existing_observers = [
                     obs for obs in self.observers_def_list 
@@ -224,9 +255,10 @@ class Simulation(object):
                 self.obs_vars = []
 
                 if an_agent_obs_vars is not None:
-                    for var in an_agent_obs_vars:
-                        if var["observed"]:
-                            self.obs_vars.append(var["var_name"])
+                    for var_name, var in normalize_vars(an_agent_obs_vars,
+                                                        observer_agent).items():
+                        if var.get("observed", False):
+                            self.obs_vars.append(var_name)
 
                     self.an_observer_def = {
                         "observer_type": "Observer",
@@ -236,18 +268,54 @@ class Simulation(object):
                     }
                     self.observers_def_list.append(self.an_observer_def)
 
+        self.generate_space_observers_def()
+
         return self.observers_def_list
+
+    def generate_space_observers_def(self):
+        """Adds to the observers definition list one observer for each space
+        with has_observer true in model.json. The observed variables are the
+        ones with observed true in spaces_init (scenarios.json), found by the
+        space name or, if absent, by the space type.
+        """
+        spaces_def = normalize_spaces(self.json_model_defs.get('spaces'))
+        for space_name, space_def in spaces_def.items():
+            if not space_def.get("has_observer", False):
+                continue
+            space_vars = self.spaces_init.get(space_name)
+            if space_vars is None:
+                space_vars = self.spaces_init.get(space_def.get("space_type"))
+            if space_vars is None:
+                print(f"Space {space_name} has an observer but no variables "
+                      "in spaces_init (simulation.py)")
+                continue
+            obs_vars = [var_name
+                        for var_name, var in normalize_vars(space_vars, space_name).items()
+                        if var.get("observed", False)]
+            self.observers_def_list.append({
+                "observer_type": "Observer",
+                "observer_name": f"{space_name}_obs1",
+                "observer_space": space_name,
+                "observable_vars": obs_vars
+            })
 
 
 ### Scenario
     def create_scenarios(self):
         """ Scenario creation """
-        self.scenarios_def = self.json_scenarios_defs['scenarios']
+        self.scenarios_def = []
+        if self.json_scenarios_defs is not None:
+            self.scenarios_def = self.json_scenarios_defs.get('scenarios') or {}
+
         self.scenarios_factory = ScenarioCreator(self,
                                                  self.scenarios_def)
         self.scenarios = self.scenarios_factory.scenarios
-        self.active_scenario = next(iter(self.scenarios.values()))
-        print(f"Active scenario set to {self.active_scenario.name} (simulation.py)")
+        if self.scenarios:
+            self.active_scenario = next(iter(self.scenarios.values()))
+            print(f"Active scenario set to {self.active_scenario.name} (simulation.py)")
+        else:
+            self.active_scenario = None
+            print("No scenarios were defined (simulation.py)")
 
 
 
@@ -269,19 +337,18 @@ class Simulation(object):
 
     def pre_simulation(self):
         """ Executes routines pre simulation"""
-        for space in self.spaces.values():
-            space.create_vars()
+        pass
 
     def post_simulation(self):
         """ Executes the routines post simulation """
-        for observer_name, observer in self.agent_observers.items():
-            observer.create_dataframe()
-            self.now = dt.datetime.now().isoformat(timespec='minutes').replace(":", "_")
-            self.filename = "_".join([self.name,
-                                     observer_name,
-                                      self.now, '.csv'])
-            observer.save_dataframe(self.filename)
-            print(f"Observer data saved to {self.filename} (simulation.py)")
+        # The observers write their parquet files during the simulation;
+        # closing them writes the last rows of each buffer.
+        for observer_name, observer in self.observers.items():
+            self.filename = observer.close()
+            if self.filename is None:
+                print(f"Observer {observer_name} made no observations (simulation.py)")
+            else:
+                print(f"Observer data saved to {self.filename} (simulation.py)")
 
 
 
@@ -313,14 +380,17 @@ class Simulation(object):
         by the agents included in the "agents_init" part of 
         the scenarios file
         """
-        self.agents_original_def = self.json_model_defs['agents']
-        self.agents_def = []
+        if self.json_model_defs is None:
+            raise RuntimeError("Model definitions have not been loaded")
 
-        for an_agent_def in self.agents_original_def:
+        self.agents_original_def = normalize_agents(self.json_model_defs.get('agents'))
+        self.agents_def = {}
+
+        for agent_prefix, an_agent_def in self.agents_original_def.items():
 
             agent_class = an_agent_def["agent_type"]
             if agent_class in self.agents_to_create:
-                self.agents_def.append(an_agent_def)
+                self.agents_def[agent_prefix] = an_agent_def
 
 
         self.agents_pop = AgentPopulationCreator(self, 
@@ -337,7 +407,7 @@ class Simulation(object):
         if agent_type in self.agents_by_type:
           return self.agents_by_type[agent_type]
         else:
-            #print(f"There is no agent of type {agent_type} in the Simulation (simulation.py)")
+            print(f"There is no agent of type {agent_type} in the Simulation (simulation.py)")
             return {}
 
     def agents_number(self):
@@ -413,7 +483,11 @@ class Simulation(object):
         """ Access SpaceFactory (SpaceCreator) and create space objects
             for the simulation from the json definition
         """
-        self.spaces_def = self.json_model_defs['spaces']
+        if self.json_model_defs is None:
+            raise RuntimeError("Model definitions have not been loaded")
+
+        self.spaces_def = normalize_spaces(self.json_model_defs.get('spaces'))
+
         self.spaces_factory = SpaceCreator(self, self.spaces_def)
         self.spaces = self.spaces_factory.spaces
 

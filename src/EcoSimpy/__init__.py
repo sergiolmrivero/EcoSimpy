@@ -28,8 +28,10 @@ from .agent import Agent, DiscreteEventAgent, EventAgent, AgentPopulationCreator
 # Space-related classes
 from .space import Space, SpaceCreator
 
-# AgentVars-related classes
-from .agentVars import AgentVarsCreator, AgentVar
+# Entity variables (agents, spaces and scenarios)
+from .entityVars import EntityVarsCreator, EntityVar
+from .scenarioFormat import normalize_scenarios_defs, normalize_scenarios
+from .modelFormat import normalize_model_defs
 
 # Observer-related classes
 from .observer import Observer, ObserverCreator

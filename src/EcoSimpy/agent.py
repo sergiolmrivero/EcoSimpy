@@ -4,6 +4,8 @@ Definition of the class Agent
 """
 import importlib
 
+from .modelFormat import normalize_agent_def, normalize_agents, active_spaces
+
 class Agent(object):
     """Basic agent class that represents an entity within a simulation.
     
@@ -13,6 +15,7 @@ class Agent(object):
     def __init__(self, simulation, scenario=None, agent_number=None, agent_def=None):
         """ Agent Initialization from the yaml file
         """
+        agent_def = normalize_agent_def(agent_def)
         self.type = agent_def['agent_type']
         self.name = agent_def['agent_prefix'] + '_' + str(agent_number)
         self.simulation = simulation
@@ -21,7 +24,7 @@ class Agent(object):
         self.spaces = dict()
         self.alive = True
         self.simulation.enter_simulation(self.name, self)
-        for space_name in agent_def['agent_spaces']:
+        for space_name in active_spaces(agent_def['agent_spaces']):
             try:
                 self.enter_space(space_name)
             except KeyError:
@@ -183,9 +186,10 @@ class AgentPopulationCreator(object):
         self.agents_by_type = dict()
         self.agents_simulation = simulation
         self.scenario = scenario
-        for agent_def in agents_def:
+        # Accepts the old list of agents or the new dict {agent_prefix: agent}
+        for agent_prefix, agent_def in normalize_agents(agents_def).items():
             self.agent_type = agent_def['agent_type']
-            self.agent_prefix = agent_def['agent_prefix']
+            self.agent_prefix = agent_prefix
             self.agent_population_size = int(agent_def['no_of_agents'])
             try:
                 an_agent = "self.ag" + "." + self.agent_type
@@ -231,6 +235,7 @@ class AgentCreator(object):
         self.an_agent_simulation = simulation
         self.active_scenario = scenario
         
+        an_agent_def = normalize_agent_def(an_agent_def)
         self.agent_type = an_agent_def['agent_type']
         self.agent_prefix = an_agent_def['agent_prefix']
         try:

@@ -28,7 +28,8 @@ dependencies = [
     "scipy",
     "tqdm",
     "sortedcontainers",
-    "altair"
+    "altair",
+    "pyarrow"
 ]
 
 [project.urls]

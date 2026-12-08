@@ -1,6 +1,7 @@
 #data science
 numpy>=2.4.3
 pandas>=3.0.1
+pyarrow>=26.0.1
 scipy>=1.17.1
 
 # data visualization
