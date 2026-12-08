@@ -1,23 +1,43 @@
 [project]
 name = "EcoSimpy"
 version = "0.0.4"
-description = "ABM Engine for economic simulation in Python"
-readme = "README.md"
+description = "ABM engine for economic simulation in Python: models defined in JSON, agents and spaces in Python, observations written to parquet"
+readme = { file = "README.md", content-type = "text/markdown" }
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
 requires-python = ">=3.13"
 authors = [
     { name = "Sergio Rivero", email = "sergiolmrivero@gmail.com" }
 ]
-keywords = ["ABM", "agent-based model", "economics", "simulation", "Python"]
+keywords = [
+    "ABM",
+    "agent-based model",
+    "agent-based simulation",
+    "multi-agent",
+    "economics",
+    "computational economics",
+    "economic simulation",
+    "simulation",
+    "discrete event",
+    "scenarios",
+    "parquet",
+    "Python",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
+    "Intended Audience :: Education",
+    "Intended Audience :: Developers",
+    "Natural Language :: English",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Scientific/Engineering",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
     "requests",
@@ -34,6 +54,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/sergiolmrivero/EcoSimpy"
+Documentation = "https://github.com/sergiolmrivero/EcoSimpy#readme"
 Repository = "https://github.com/sergiolmrivero/EcoSimpy"
 "Bug Tracker" = "https://github.com/sergiolmrivero/EcoSimpy/issues"
 
