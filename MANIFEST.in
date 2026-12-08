@@ -1,0 +1,3 @@
+# Files added to the source distribution (sdist) besides the defaults:
+# every test module, including tests/conftest.py (shared fixtures)
+recursive-include tests *.py
