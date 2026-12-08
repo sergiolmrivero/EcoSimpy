@@ -117,6 +117,9 @@ from .agent import Agent, DiscreteEventAgent, EventAgent, AgentPopulationCreator
 # Space-related classes
 from .space import Space, SpaceCreator
 
+# Events
+from .event import Event
+
 # Entity variables (agents, spaces and scenarios)
 from .entityVars import EntityVarsCreator, EntityVar
 from .scenarioFormat import normalize_scenarios_defs, normalize_scenarios

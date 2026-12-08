@@ -16,6 +16,7 @@ PUBLIC_NAMES = [
     "Scenario", "ScenarioCreator",
     "Agent", "DiscreteEventAgent", "EventAgent", "AgentPopulationCreator", "AgentCreator",
     "Space", "SpaceCreator",
+    "Event",
     "EntityVarsCreator", "EntityVar",
     "normalize_scenarios_defs", "normalize_scenarios", "normalize_model_defs",
     "Observer", "ObserverCreator",
@@ -26,6 +27,11 @@ PUBLIC_NAMES = [
 @pytest.mark.parametrize("name", PUBLIC_NAMES)
 def test_public_name_exported(name):
     assert callable(getattr(EcoSimpy, name))
+
+
+def test_event_is_the_event_class():
+    from EcoSimpy.event import Event
+    assert EcoSimpy.Event is Event
 
 
 def test_default_role_exported():
