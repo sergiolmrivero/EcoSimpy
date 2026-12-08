@@ -1,415 +1,397 @@
 # -*- coding: utf-8 -*-
 """
-Hybrid tests for EcoSimpy.agent
+Tests for EcoSimpy.agent
 
-Smoke  : module/class importability
-Unit   : Agent, DiscreteEventAgent, EventAgent
-         AgentPopulationCreator, AgentCreator
+Smoke : module/class importability
+Unit  : Agent, DiscreteEventAgent, EventAgent,
+        AgentPopulationCreator, AgentCreator
 """
 
-import sys
-import importlib
-import pytest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from EcoSimpy.agent import (Agent, DiscreteEventAgent, EventAgent,
+                            AgentPopulationCreator, AgentCreator)
+from EcoSimpy.event import Event
+from EcoSimpy.modelFormat import DEFAULT_ROLE
+
 
 # ---------------------------------------------------------------------------
-# Shared helpers
+# Helpers
 # ---------------------------------------------------------------------------
 
-def _make_agent_def(agent_type="Wolf", prefix="wolf", spaces=None):
-    return {
-        "agent_type": agent_type,
-        "agent_prefix": prefix,
-        "agent_spaces": spaces or [],
-    }
+def _agent_def(agent_type="Firm", prefix="Firm", spaces=None, n=2, role=None):
+    a_def = {"agent_type": agent_type, "agent_prefix": prefix,
+             "agent_spaces": spaces if spaces is not None else {}, "no_of_agents": n}
+    if role is not None:
+        a_def["agent_role"] = role
+    return a_def
 
 
-def _make_mocks(spaces=None):
-    """Return (mock_simulation, mock_model) with optional space stubs."""
-    mock_sim = MagicMock()
-    mock_sim.active_scenario = MagicMock()
+def _simulation(space_names=()):
+    sim = MagicMock()
+    sim.spaces = {name: MagicMock(name=name) for name in space_names}
+    sim.observers_by_role = {}
+    sim.path_to_simulation = "/models/"
+    return sim
 
-    mock_model = MagicMock()
-    mock_model.enter_model = MagicMock()
-    mock_model.exit_model = MagicMock()
 
-    if spaces:
-        mock_model.spaces = {
-            name: MagicMock() for name in spaces
-        }
-    else:
-        mock_model.spaces = {}
+class Firm(DiscreteEventAgent):
+    pass
 
-    return mock_sim, mock_model
+
+class Household(Agent):
+    pass
+
+
+def _agents_module():
+    return SimpleNamespace(Firm=Firm, Household=Household)
 
 
 # ===========================================================================
-# 1. Smoke tests
+# Smoke
 # ===========================================================================
 
 class TestSmoke:
-    def test_module_importable(self):
-        from EcoSimpy import agent  # noqa: F401
+    @pytest.mark.parametrize("cls", [Agent, DiscreteEventAgent, EventAgent,
+                                     AgentPopulationCreator, AgentCreator])
+    def test_classes_callable(self, cls):
+        assert callable(cls)
 
-    def test_agent_class_exists(self):
-        from EcoSimpy.agent import Agent
-        assert callable(Agent)
-
-    def test_discrete_event_agent_exists(self):
-        from EcoSimpy.agent import DiscreteEventAgent
-        assert callable(DiscreteEventAgent)
-
-    def test_event_agent_exists(self):
-        from EcoSimpy.agent import EventAgent
-        assert callable(EventAgent)
-
-    def test_agent_population_creator_exists(self):
-        from EcoSimpy.agent import AgentPopulationCreator
-        assert callable(AgentPopulationCreator)
-
-    def test_agent_creator_exists(self):
-        from EcoSimpy.agent import AgentCreator
-        assert callable(AgentCreator)
+    def test_subclasses(self):
+        assert issubclass(DiscreteEventAgent, Agent)
+        assert issubclass(EventAgent, Agent)
 
 
 # ===========================================================================
-# 2. Agent — initialisation
+# Agent
 # ===========================================================================
 
 class TestAgentInit:
-    def test_name_built_from_prefix_and_number(self):
-        from EcoSimpy.agent import Agent
-        sim, model = _make_mocks()
-        agent = Agent(sim, model, 3, _make_agent_def(prefix="wolf"))
-        assert agent.name == "wolf_3"
-
-    def test_type_set_from_def(self):
-        from EcoSimpy.agent import Agent
-        sim, model = _make_mocks()
-        agent = Agent(sim, model, 0, _make_agent_def(agent_type="Sheep"))
-        assert agent.type == "Sheep"
-
-    def test_alive_is_true_on_creation(self):
-        from EcoSimpy.agent import Agent
-        sim, model = _make_mocks()
-        agent = Agent(sim, model, 0, _make_agent_def())
-        assert agent.alive is True
-
-    def test_simulation_and_model_stored(self):
-        from EcoSimpy.agent import Agent
-        sim, model = _make_mocks()
-        agent = Agent(sim, model, 0, _make_agent_def())
+    def test_name_type_and_references(self):
+        sim, scn = _simulation(), MagicMock()
+        agent = Agent(sim, scn, 3, _agent_def(prefix="Big"))
+        assert agent.name == "Big_3"
+        assert agent.type == "Firm"
         assert agent.simulation is sim
-        assert agent.model is model
+        assert agent.model is sim
+        assert agent.active_scenario is scn
+        assert agent.alive is True
+        assert agent.is_alive() is True
 
-    def test_enter_model_called(self):
-        from EcoSimpy.agent import Agent
-        sim, model = _make_mocks()
-        Agent(sim, model, 7, _make_agent_def(prefix="fox"))
-        model.enter_model.assert_called_once_with("fox_7", model.enter_model.call_args[0][1])
+    def test_default_role(self):
+        assert Agent(_simulation(), None, 0, _agent_def()).role == DEFAULT_ROLE
 
-    def test_active_scenario_taken_from_simulation(self):
-        from EcoSimpy.agent import Agent
-        sim, model = _make_mocks()
-        scenario = MagicMock()
-        sim.active_scenario = scenario
-        agent = Agent(sim, model, 0, _make_agent_def())
-        assert agent.active_scenario is scenario
+    def test_role(self):
+        assert Agent(_simulation(), None, 0, _agent_def(role="exporter")).role == "exporter"
 
-    def test_spaces_dict_empty_when_no_spaces_in_def(self):
-        from EcoSimpy.agent import Agent
-        sim, model = _make_mocks()
-        agent = Agent(sim, model, 0, _make_agent_def(spaces=[]))
+    def test_role_known_when_entering_simulation(self):
+        sim = _simulation()
+        roles = []
+        sim.enter_simulation.side_effect = lambda name, agent: roles.append(agent.role)
+        Agent(sim, None, 0, _agent_def(role="exporter"))
+        assert roles == ["exporter"]
+
+    def test_enters_simulation(self):
+        sim = _simulation()
+        agent = Agent(sim, None, 0, _agent_def())
+        sim.enter_simulation.assert_called_once_with("Firm_0", agent)
+
+    def test_prefix_defaults_to_type(self):
+        agent = Agent(_simulation(), None, 1, {"agent_type": "Firm"})
+        assert agent.name == "Firm_1"
+
+    @pytest.mark.parametrize("spaces", [["Market"], {"Market": True}, "Market"])
+    def test_enters_spaces_any_format(self, spaces):
+        sim = _simulation(["Market"])
+        agent = Agent(sim, None, 0, _agent_def(spaces=spaces))
+        assert agent.spaces == {"Market": sim.spaces["Market"]}
+        sim.spaces["Market"].enter.assert_called_once_with("Firm_0", agent)
+
+    def test_inactive_space_skipped(self):
+        sim = _simulation(["Market", "Labor"])
+        agent = Agent(sim, None, 0, _agent_def(spaces={"Market": True, "Labor": False}))
+        assert list(agent.spaces) == ["Market"]
+        sim.spaces["Labor"].enter.assert_not_called()
+
+    def test_missing_space_is_reported(self, capsys):
+        agent = Agent(_simulation(), None, 0, _agent_def(spaces=["Nowhere"]))
         assert agent.spaces == {}
-
-    def test_agent_enters_defined_spaces(self):
-        from EcoSimpy.agent import Agent
-        sim, model = _make_mocks(spaces=["forest", "river"])
-        agent = Agent(sim, model, 0, _make_agent_def(spaces=["forest", "river"]))
-        assert "forest" in agent.spaces
-        assert "river" in agent.spaces
-        model.spaces["forest"].enter.assert_called_once()
-        model.spaces["river"].enter.assert_called_once()
-
-    def test_missing_space_does_not_raise(self):
-        """A missing space should print a warning, not raise."""
-        from EcoSimpy.agent import Agent
-        sim, model = _make_mocks()
-        model.spaces = {}  # space "jungle" does not exist
-        # Should not raise — just print a warning
-        Agent(sim, model, 0, _make_agent_def(spaces=["jungle"]))
+        assert "There is no space called" in capsys.readouterr().out
 
 
-# ===========================================================================
-# 3. Agent — get/set attribute
-# ===========================================================================
+class TestAgentMethods:
+    def test_enter_space(self):
+        sim = _simulation(["Market"])
+        agent = Agent(sim, None, 0, _agent_def())
+        agent.enter_space("Market")
+        assert agent.get_a_space("Market") is sim.spaces["Market"]
 
-class TestAgentAttributes:
-    def _make_agent(self):
-        from EcoSimpy.agent import Agent
-        sim, model = _make_mocks()
-        return Agent(sim, model, 0, _make_agent_def())
+    def test_enter_unknown_space_raises(self):
+        agent = Agent(_simulation(), None, 0, _agent_def())
+        with pytest.raises(KeyError):
+            agent.enter_space("Nowhere")
 
-    def test_set_and_get_attribute(self):
-        agent = self._make_agent()
-        agent.set_attribute("energy", 42)
-        assert agent.get_attribute("energy") == 42
+    def test_get_a_space_unknown_raises(self):
+        agent = Agent(_simulation(), None, 0, _agent_def())
+        with pytest.raises(KeyError, match="There is no space called Nowhere"):
+            agent.get_a_space("Nowhere")
 
-    def test_get_attribute_returns_none_for_missing(self):
-        agent = self._make_agent()
-        result = agent.get_attribute("nonexistent_attr")
-        assert result is None
+    def test_create_and_get_attribute(self):
+        agent = Agent(_simulation(), None, 0, _agent_def())
+        agent.create_var("wealth", 10)
+        assert agent.wealth == 10
+        assert agent.get_attribute("wealth") == 10
 
-    def test_get_attribute_existing_builtin(self):
-        agent = self._make_agent()
-        assert agent.get_attribute("name") == agent.name
+    def test_get_missing_attribute(self, capsys):
+        agent = Agent(_simulation(), None, 0, _agent_def())
+        assert agent.get_attribute("ghost") is None
+        assert "There is no attribute called" in capsys.readouterr().out
 
+    def test_set_active_scenario(self):
+        agent = Agent(_simulation(), None, 0, _agent_def())
+        scn = MagicMock()
+        agent.set_active_scenario(scn)
+        assert agent.active_scenario is scn
 
-# ===========================================================================
-# 4. Agent — get_a_space
-# ===========================================================================
-
-class TestAgentGetSpace:
-    def test_returns_space_when_present(self):
-        from EcoSimpy.agent import Agent
-        sim, model = _make_mocks(spaces=["forest"])
-        agent = Agent(sim, model, 0, _make_agent_def(spaces=["forest"]))
-        space = agent.get_a_space("forest")
-        assert space is model.spaces["forest"]
-
-    def test_raises_key_error_for_missing_space(self):
-        from EcoSimpy.agent import Agent
-        sim, model = _make_mocks()
-        agent = Agent(sim, model, 0, _make_agent_def())
-        with pytest.raises(KeyError, match="no space called"):
-            agent.get_a_space("nowhere")
-
-
-# ===========================================================================
-# 5. Agent — dead / step
-# ===========================================================================
-
-class TestAgentLifecycle:
-    def _make_agent(self):
-        from EcoSimpy.agent import Agent
-        sim, model = _make_mocks()
-        return Agent(sim, model, 0, _make_agent_def())
-
-    def test_dead_calls_exit_model(self):
-        agent = self._make_agent()
-        agent.dead()
-        agent.model.exit_model.assert_called_once_with(agent.name)
-
-    def test_dead_sets_alive_false(self):
-        agent = self._make_agent()
-        agent.dead()
+    def test_set_dead(self):
+        sim = _simulation()
+        agent = Agent(sim, None, 0, _agent_def())
+        agent.set_dead()
         assert agent.alive is False
+        assert agent.is_alive() is False
+        sim.exit_simulation.assert_called_once_with("Firm_0")
 
-    def test_step_does_not_raise(self):
-        agent = self._make_agent()
-        agent.step()  # default step is a no-op
+    def test_step_does_nothing(self):
+        assert Agent(_simulation(), None, 0, _agent_def()).step() is None
+
+    def test_execution_loop_runs_until_dead(self):
+        class Mortal(Agent):
+            steps = 0
+
+            def step(self):
+                self.steps += 1
+                if self.steps == 3:
+                    self.set_dead()
+
+        agent = Mortal(_simulation(), None, 0, _agent_def())
+        agent.executionLoop()
+        assert agent.steps == 3
+
+    def test_set_alive_revives(self):
+        agent = Agent(_simulation(), None, 0, _agent_def())
+        agent.set_dead()
+        agent.set_alive()
+        assert agent.is_alive() is True
 
 
 # ===========================================================================
-# 6. DiscreteEventAgent
+# DiscreteEventAgent
 # ===========================================================================
 
 class TestDiscreteEventAgent:
-    def _make_dea(self):
-        from EcoSimpy.agent import DiscreteEventAgent
-        sim, model = _make_mocks()
-        return DiscreteEventAgent(sim, model, 0, _make_agent_def())
+    def test_my_step_starts_at_zero(self):
+        agent = DiscreteEventAgent(_simulation(), None, 0, _agent_def())
+        assert agent.my_step == 0
+        assert agent.get_my_step() == 0
 
-    def test_inherits_agent(self):
-        from EcoSimpy.agent import Agent, DiscreteEventAgent
-        dea = self._make_dea()
-        assert isinstance(dea, Agent)
+    def test_dev_step_updates_step_and_calls_step(self):
+        agent = DiscreteEventAgent(_simulation(), None, 0, _agent_def())
+        with patch.object(agent, "step") as step, \
+                patch.object(agent, "inform_observers") as inform:
+            agent.dev_step(5)
+        assert agent.my_step == 5
+        step.assert_called_once_with()
+        inform.assert_called_once_with()
 
-    def test_alive_on_creation(self):
-        dea = self._make_dea()
-        assert dea.alive is True
+    def test_dead_agent_does_not_act(self):
+        agent = DiscreteEventAgent(_simulation(), None, 0, _agent_def())
+        agent.set_dead()
+        with patch.object(agent, "step") as step, \
+                patch.object(agent, "inform_observers") as inform:
+            agent.dev_step(1)
+        step.assert_not_called()
+        inform.assert_not_called()
 
-    def test_dev_step_calls_step_when_alive(self):
-        dea = self._make_dea()
-        dea.step = MagicMock()
-        dea.dev_step(5)
-        dea.step.assert_called_once()
+    def test_inform_observers_of_its_type_and_role(self):
+        sim = _simulation()
+        mine, other_role, other_type = MagicMock(), MagicMock(), MagicMock()
+        sim.observers_by_role = {
+            "Firm": {"exporter": {"o1": mine}, DEFAULT_ROLE: {"o2": other_role}},
+            "Household": {"exporter": {"o3": other_type}},
+        }
+        agent = DiscreteEventAgent(sim, None, 0, _agent_def(role="exporter"))
+        agent.dev_step(2)
+        mine.observe.assert_called_once_with(2, agent)
+        other_role.observe.assert_not_called()
+        other_type.observe.assert_not_called()
 
-    def test_dev_step_stores_step_value(self):
-        dea = self._make_dea()
-        dea.dev_step(7)
-        assert dea.my_step == 7
+    def test_inform_observers_default_role(self):
+        sim = _simulation()
+        obs = MagicMock()
+        sim.observers_by_role = {"Firm": {DEFAULT_ROLE: {"o": obs}}}
+        agent = DiscreteEventAgent(sim, None, 0, _agent_def())
+        agent.dev_step(1)
+        obs.observe.assert_called_once_with(1, agent)
 
-    def test_dev_step_skips_step_when_dead(self):
-        dea = self._make_dea()
-        dea.alive = False
-        dea.step = MagicMock()
-        dea.dev_step(3)
-        dea.step.assert_not_called()
+    def test_inform_observers_without_observers(self):
+        agent = DiscreteEventAgent(_simulation(), None, 0, _agent_def())
+        agent.inform_observers()  # no error
 
 
 # ===========================================================================
-# 7. EventAgent
+# EventAgent
 # ===========================================================================
 
 class TestEventAgent:
-    def _make_ea(self):
-        from EcoSimpy.agent import EventAgent
-        sim, model = _make_mocks()
-        return EventAgent(sim, model, 0, _make_agent_def())
+    def test_init(self):
+        agent = EventAgent(_simulation(), None, 0, _agent_def())
+        assert agent.my_step == 0
+        assert agent.an_event is None
 
-    def test_inherits_agent(self):
-        from EcoSimpy.agent import Agent, EventAgent
-        ea = self._make_ea()
-        assert isinstance(ea, Agent)
+    def test_step_without_spaces(self):
+        agent = EventAgent(_simulation(), None, 0, _agent_def())
+        agent.step(4)
+        assert agent.my_step == 4
 
-    def test_my_step_initialised_to_zero(self):
-        ea = self._make_ea()
-        assert ea.my_step == 0
-
-    def test_an_event_initialised_to_none(self):
-        ea = self._make_ea()
-        assert ea.an_event is None
+    def test_step_with_actions_creates_events(self):
+        sim = _simulation(["Market"])
+        action = MagicMock()
+        sim.spaces["Market"].actions = {"buy": action}
+        agent = EventAgent(sim, None, 0, _agent_def(spaces=["Market"]))
+        agent.step(1)
+        sim.spaces["Market"].schedule.collect_event.assert_called_once_with(agent.an_event)
+        event = agent.an_event
+        assert isinstance(event, Event)
+        assert (event.time, event.action, event.agent) == (1, action, agent)
+        assert event.status == "active"
+        event.execute()
+        action.assert_called_once_with(agent)
 
 
 # ===========================================================================
-# 8. AgentPopulationCreator
+# AgentPopulationCreator
 # ===========================================================================
+
+def _population(agents_def, sim=None):
+    sim = sim or _simulation()
+    with patch("EcoSimpy.agent.importlib.import_module",
+               return_value=_agents_module()) as import_module:
+        pop = AgentPopulationCreator(sim, "scn", agents_def)
+    import_module.assert_called_once_with("agents")
+    return pop
+
 
 class TestAgentPopulationCreator:
-    def _agents_def(self, n=2):
-        return [
-            {
-                "agent_type": "Wolf",
-                "agent_prefix": "wolf",
-                "no_of_agents": str(n),
-                "agent_spaces": [],
-            }
-        ]
+    def test_new_format(self):
+        pop = _population({"Firm": {"agent_type": "Firm", "no_of_agents": 3}})
+        assert list(pop.get_agents()) == ["Firm_0", "Firm_1", "Firm_2"]
+        assert all(isinstance(a, Firm) for a in pop.get_agents().values())
 
-    def test_creates_expected_number_of_agents(self):
-        from EcoSimpy.agent import AgentPopulationCreator
+    def test_old_format(self):
+        pop = _population([_agent_def("Firm", "Firm", n=2),
+                           _agent_def("Household", "HH", n=1)])
+        assert set(pop.get_agents()) == {"Firm_0", "Firm_1", "HH_0"}
 
-        # Stub out the dynamically-imported "agents" module
-        mock_agents_module = MagicMock()
-        mock_sim = MagicMock()
-        mock_sim.active_scenario = MagicMock()
-        mock_sim.path_to_model = "/fake/path/"
-        mock_model = MagicMock()
-        mock_model.name = "TestModel"
-        mock_model.enter_model = MagicMock()
-        mock_model.spaces = {}
+    def test_agents_by_type(self):
+        pop = _population({"Firm": {"no_of_agents": 2},
+                           "HH": {"agent_type": "Household", "no_of_agents": 1}})
+        assert set(pop.get_agents_by_type("Firm")) == {"Firm_0", "Firm_1"}
+        assert set(pop.get_agents_by_type("Household")) == {"HH_0"}
+        assert set(pop.get_all_agents_by_type()) == {"Firm", "Household"}
 
-        # Create a real Wolf subclass in the stub module so instantiation works
-        from EcoSimpy.agent import Agent
+    def test_two_populations_same_type(self):
+        pop = _population({"Small": {"agent_type": "Firm", "no_of_agents": 1},
+                           "Big": {"agent_type": "Firm", "no_of_agents": 2}})
+        assert set(pop.get_agents()) == {"Small_0", "Big_0", "Big_1"}
+        assert set(pop.get_agents_by_type("Firm")) == {"Small_0", "Big_0", "Big_1"}
 
-        class Wolf(Agent):
-            pass
+    def test_default_role(self):
+        pop = _population({"Firm": {"no_of_agents": 2}})
+        assert set(pop.get_agents_by_role("Firm")) == {"Firm_0", "Firm_1"}
+        assert pop.get_all_agents_by_role() == {"Firm": {DEFAULT_ROLE: pop.get_agents()}}
+        assert all(a.role == DEFAULT_ROLE for a in pop.get_agents().values())
 
-        mock_agents_module.Wolf = Wolf
+    def test_same_type_different_roles(self):
+        pop = _population({
+            "Exp": {"agent_type": "Firm", "agent_role": "exporter", "no_of_agents": 2},
+            "Dom": {"agent_type": "Firm", "agent_role": "domestic", "no_of_agents": 1},
+            "HH": {"agent_type": "Household", "no_of_agents": 1},
+        })
+        assert set(pop.get_agents_by_type("Firm")) == {"Exp_0", "Exp_1", "Dom_0"}
+        assert set(pop.get_agents_by_role("Firm", "exporter")) == {"Exp_0", "Exp_1"}
+        assert set(pop.get_agents_by_role("Firm", "domestic")) == {"Dom_0"}
+        assert set(pop.get_agents_by_role("Household")) == {"HH_0"}
+        assert pop.get_agents()["Exp_0"].role == "exporter"
+        assert isinstance(pop.get_agents()["Dom_0"], Firm)
 
-        with patch("importlib.import_module", return_value=mock_agents_module):
-            creator = AgentPopulationCreator(mock_sim, mock_model, self._agents_def(n=3))
+    def test_same_type_and_role_populations_are_joined(self):
+        pop = _population({"A": {"agent_type": "Firm", "agent_role": "x", "no_of_agents": 1},
+                           "B": {"agent_type": "Firm", "agent_role": "x", "no_of_agents": 1}})
+        assert set(pop.get_agents_by_role("Firm", "x")) == {"A_0", "B_0"}
 
-        assert len(creator.agents) == 3
+    def test_creation_loops_by_type_then_role(self):
+        pop = _population([
+            _agent_def("Firm", "F1", role="a", n=1),
+            _agent_def("Household", "H", n=1),
+            _agent_def("Firm", "F2", role="b", n=1),
+            _agent_def("Firm", "F3", role="a", n=1),
+        ])
+        assert list(pop.get_agents()) == ["F1_0", "F3_0", "F2_0", "H_0"]
 
-    def test_agents_by_type_populated(self):
-        from EcoSimpy.agent import AgentPopulationCreator, Agent
+    def test_unknown_role_query(self, capsys):
+        pop = _population({"Firm": {"no_of_agents": 1}})
+        assert pop.get_agents_by_role("Firm", "ghost") is None
+        assert pop.get_agents_by_role("Ghost") is None
+        assert "with role ghost" in capsys.readouterr().out
 
-        mock_agents_module = MagicMock()
-        mock_sim = MagicMock()
-        mock_sim.active_scenario = MagicMock()
-        mock_sim.path_to_model = "/fake/path/"
-        mock_model = MagicMock()
-        mock_model.name = "TestModel"
-        mock_model.enter_model = MagicMock()
-        mock_model.spaces = {}
+    def test_agents_get_scenario_and_simulation(self):
+        sim = _simulation()
+        pop = _population({"Firm": {"no_of_agents": 1}}, sim)
+        agent = pop.get_agents()["Firm_0"]
+        assert agent.simulation is sim
+        assert agent.active_scenario == "scn"
+        assert pop.agents_module == "/models/agents"
 
-        class Wolf(Agent):
-            pass
+    def test_no_of_agents_as_string(self):
+        pop = _population({"Firm": {"no_of_agents": "2"}})
+        assert len(pop.get_agents()) == 2
 
-        mock_agents_module.Wolf = Wolf
+    def test_empty(self):
+        pop = _population({})
+        assert pop.get_agents() == {}
+        assert pop.get_all_agents_by_type() == {}
 
-        with patch("importlib.import_module", return_value=mock_agents_module):
-            creator = AgentPopulationCreator(mock_sim, mock_model, self._agents_def(n=2))
+    def test_unknown_type_query(self, capsys):
+        pop = _population({})
+        assert pop.get_agents_by_type("Ghost") is None
+        assert "There is no agent of type Ghost" in capsys.readouterr().out
 
-        assert "Wolf" in creator.agents_by_type
-        assert len(creator.agents_by_type["Wolf"]) == 2
-
-    def test_agent_names_follow_prefix_number_pattern(self):
-        from EcoSimpy.agent import AgentPopulationCreator, Agent
-
-        mock_agents_module = MagicMock()
-        mock_sim = MagicMock()
-        mock_sim.active_scenario = MagicMock()
-        mock_sim.path_to_model = "/fake/"
-        mock_model = MagicMock()
-        mock_model.name = "M"
-        mock_model.enter_model = MagicMock()
-        mock_model.spaces = {}
-
-        class Wolf(Agent):
-            pass
-
-        mock_agents_module.Wolf = Wolf
-
-        with patch("importlib.import_module", return_value=mock_agents_module):
-            creator = AgentPopulationCreator(mock_sim, mock_model, self._agents_def(n=2))
-
-        assert "wolf_0" in creator.agents
-        assert "wolf_1" in creator.agents
+    def test_undefined_class_fails(self):
+        with pytest.raises(AttributeError, match="class Ghost is not defined"):
+            _population({"Ghost": {"no_of_agents": 1}})
 
 
 # ===========================================================================
-# 9. AgentCreator
+# AgentCreator
 # ===========================================================================
 
 class TestAgentCreator:
-    def _agent_def(self):
-        return {
-            "agent_type": "Wolf",
-            "agent_prefix": "wolf",
-            "no_of_agents": "1",
-            "agent_spaces": [],
-        }
+    def _create(self, a_def, number=0, sim=None):
+        with patch("EcoSimpy.agent.importlib.import_module",
+                   return_value=_agents_module()):
+            return AgentCreator(sim or _simulation(), "scn", a_def, number)
 
-    def test_creates_single_agent(self):
-        from EcoSimpy.agent import AgentCreator, Agent
+    def test_creates_agent(self):
+        creator = self._create(_agent_def("Firm", "F"), 7)
+        assert isinstance(creator.new_agent, Firm)
+        assert creator.agent_name == "F_7"
+        assert creator.new_agent.name == "F_7"
+        assert creator.new_agent.active_scenario == "scn"
 
-        mock_agents_module = MagicMock()
-        mock_sim = MagicMock()
-        mock_sim.active_scenario = MagicMock()
-        mock_model = MagicMock()
-        mock_model.enter_model = MagicMock()
-        mock_model.spaces = {}
-
-        class Wolf(Agent):
-            pass
-
-        mock_agents_module.Wolf = Wolf
-
-        with patch("importlib.import_module", return_value=mock_agents_module):
-            creator = AgentCreator(mock_sim, mock_model, self._agent_def(), 0)
-
-        assert isinstance(creator.new_agent, Wolf)
-
-    def test_agent_name_from_prefix_and_number(self):
-        from EcoSimpy.agent import AgentCreator, Agent
-
-        mock_agents_module = MagicMock()
-        mock_sim = MagicMock()
-        mock_sim.active_scenario = MagicMock()
-        mock_model = MagicMock()
-        mock_model.enter_model = MagicMock()
-        mock_model.spaces = {}
-
-        class Wolf(Agent):
-            pass
-
-        mock_agents_module.Wolf = Wolf
-
-        with patch("importlib.import_module", return_value=mock_agents_module):
-            creator = AgentCreator(mock_sim, mock_model, self._agent_def(), 5)
-
-        assert creator.agent_name == "wolf_5"
+    def test_prefix_defaults_to_type(self):
+        creator = self._create({"agent_type": "Household"}, 1)
+        assert creator.agent_prefix == "Household"
+        assert creator.new_agent.name == "Household_1"

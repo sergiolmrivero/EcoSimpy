@@ -1,277 +1,153 @@
 # -*- coding: utf-8 -*-
 """
-Hybrid tests for src/EcoSimpy/space.py
-  - Smoke: importability and interface surface
-  - Unit: Space.__init__, create_vars, enter, exit, update,
-          SpaceCreator (with importlib.import_module patched)
+Tests for EcoSimpy.space
+
+Unit : Space (enter, exit, update, dev_update, inform_observers, create_var)
+       SpaceCreator
 """
 
-import pytest
 from collections import OrderedDict
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from EcoSimpy.space import Space, SpaceCreator
 
 
-# ── helpers ────────────────────────────────────────────────────────────────────
+class Market(Space):
+    pass
 
 
-def _make_model(name="M1"):
-    m = MagicMock()
-    m.name = name
-    return m
+class Labor(Space):
+    pass
 
 
-def _make_space(name="space1", model=None, variables=None):
-    return Space(model or _make_model(), name, variables)
+def _sim(**observers_by_space):
+    sim = SimpleNamespace(name="Sim")
+    if observers_by_space:
+        sim.observers_by_space = observers_by_space
+    return sim
 
 
-def _space_def(space_type="MySpace", space_name="s1", variables=None):
-    return [{
-        "space_type": space_type,
-        "space_name": space_name,
-        "space_variables": variables or {},
-    }]
-
-
-def _make_creator(space_type="MySpace", space_name="s1", variables=None, space_class=None):
-    """Return a SpaceCreator with importlib.import_module fully mocked."""
-    if space_class is None:
-        space_class = MagicMock(return_value=MagicMock(spec=Space))
-    fake_module = MagicMock()
-    setattr(fake_module, space_type, space_class)
-    model = _make_model()
-    with patch("EcoSimpy.space.importlib.import_module", return_value=fake_module):
-        creator = SpaceCreator(model, _space_def(space_type, space_name, variables))
-    return creator, model, fake_module
-
-
-# ── TestSmoke ──────────────────────────────────────────────────────────────────
-
-
-class TestSmoke:
-    def test_import_space(self):
-        from EcoSimpy.space import Space
-        assert Space is not None
-
-    def test_import_space_creator(self):
-        from EcoSimpy.space import SpaceCreator
-        assert SpaceCreator is not None
-
-    def test_space_callable(self):
-        assert callable(Space)
-
-    def test_space_creator_callable(self):
-        assert callable(SpaceCreator)
-
-    def test_space_expected_methods(self):
-        for method in ("create_vars", "enter", "exit", "update"):
-            assert hasattr(Space, method), f"Missing method: {method}"
-
-
-# ── TestSpaceInit ──────────────────────────────────────────────────────────────
-
+# ===========================================================================
+# Space
+# ===========================================================================
 
 class TestSpaceInit:
-    def test_model_stored(self):
-        model = _make_model()
-        s = _make_space(model=model)
-        assert s.model is model
+    def test_attributes(self):
+        sim = _sim()
+        space = Space(sim, "S")
+        assert space.simulation is sim
+        assert space.model is sim
+        assert space.name == "S"
+        assert space.type == "Space"
+        assert isinstance(space.agents, OrderedDict) and not space.agents
+        assert space.my_step == 0
 
-    def test_name_stored(self):
-        s = _make_space(name="park")
-        assert s.name == "park"
-
-    def test_variables_stored(self):
-        variables = {"max_capacity": 10}
-        s = _make_space(variables=variables)
-        assert s.variables == variables
-
-    def test_variables_default_none(self):
-        s = _make_space()
-        assert s.variables is None
-
-    def test_agents_initialised_as_ordered_dict(self):
-        s = _make_space()
-        assert isinstance(s.agents, OrderedDict)
-
-    def test_agents_initially_empty(self):
-        s = _make_space()
-        assert len(s.agents) == 0
+    def test_type_is_subclass_name(self):
+        assert Market(_sim(), "M1").type == "Market"
 
 
-# ── TestCreateVars ─────────────────────────────────────────────────────────────
+class TestSpaceAgents:
+    def test_enter(self):
+        space, agent = Space(_sim(), "S"), object()
+        space.enter("a", agent)
+        assert space.agents == {"a": agent}
+
+    def test_enter_twice_keeps_first(self):
+        space, first, second = Space(_sim(), "S"), object(), object()
+        space.enter("a", first)
+        space.enter("a", second)
+        assert space.agents["a"] is first
+
+    def test_enter_keeps_order(self):
+        space = Space(_sim(), "S")
+        for name in ("c", "a", "b"):
+            space.enter(name, object())
+        assert list(space.agents) == ["c", "a", "b"]
+
+    def test_exit(self):
+        space = Space(_sim(), "S")
+        space.enter("a", object())
+        space.exit("a")
+        assert "a" not in space.agents
+
+    def test_exit_missing_agent(self):
+        Space(_sim(), "S").exit("ghost")  # no error
 
 
-class TestCreateVars:
-    def test_sets_attributes_from_variables(self):
-        s = _make_space(variables={"capacity": 50, "level": 0})
-        s.create_vars()
-        assert s.capacity == 50
-        assert s.level == 0
+class TestSpaceUpdate:
+    def test_update_does_nothing(self):
+        assert Space(_sim(), "S").update() is None
 
-    def test_none_variables_does_not_raise(self):
-        s = _make_space(variables=None)
-        s.create_vars()  # should not raise
+    def test_dev_update(self):
+        space = Space(_sim(), "S")
+        with patch.object(space, "update") as update, \
+                patch.object(space, "inform_observers") as inform:
+            space.dev_update(3)
+        assert space.my_step == 3
+        update.assert_called_once_with()
+        inform.assert_called_once_with()
 
-    def test_empty_variables_dict_no_error(self):
-        s = _make_space(variables={})
-        s.create_vars()
+    def test_inform_observers_of_this_space_only(self):
+        mine, other = MagicMock(), MagicMock()
+        sim = _sim(S={"o1": mine}, T={"o2": other})
+        space = Space(sim, "S")
+        space.dev_update(4)
+        mine.observe.assert_called_once_with(4, space)
+        other.observe.assert_not_called()
 
-    def test_attribute_value_preserved_as_list(self):
-        s = _make_space(variables={"buckets": [1, 2, 3]})
-        s.create_vars()
-        assert s.buckets == [1, 2, 3]
+    def test_inform_observers_simulation_without_observers(self):
+        Space(_sim(), "S").inform_observers()  # no error
 
-    def test_multiple_variables_all_set(self):
-        variables = {f"v{i}": i for i in range(5)}
-        s = _make_space(variables=variables)
-        s.create_vars()
-        for i in range(5):
-            assert getattr(s, f"v{i}") == i
-
-
-# ── TestEnter ──────────────────────────────────────────────────────────────────
-
-
-class TestEnter:
-    def test_agent_added_to_agents_dict(self):
-        s = _make_space()
-        agent = MagicMock()
-        s.enter("a1", agent)
-        assert "a1" in s.agents
-        assert s.agents["a1"] is agent
-
-    def test_duplicate_enter_does_not_overwrite(self):
-        s = _make_space()
-        agent1 = MagicMock()
-        agent2 = MagicMock()
-        s.enter("a1", agent1)
-        s.enter("a1", agent2)  # second call should be ignored
-        assert s.agents["a1"] is agent1
-
-    def test_multiple_agents_from_different_calls(self):
-        s = _make_space()
-        agents = {f"a{i}": MagicMock() for i in range(3)}
-        for name, a in agents.items():
-            s.enter(name, a)
-        assert len(s.agents) == 3
-
-    def test_agents_order_preserved(self):
-        s = _make_space()
-        names = [f"agent_{i}" for i in range(4)]
-        for n in names:
-            s.enter(n, MagicMock())
-        assert list(s.agents.keys()) == names
+    def test_create_var(self):
+        space = Space(_sim(), "S")
+        space.create_var("D_t", 10)
+        assert space.D_t == 10
 
 
-# ── TestExit ───────────────────────────────────────────────────────────────────
+# ===========================================================================
+# SpaceCreator
+# ===========================================================================
 
-
-class TestExit:
-    def test_agent_removed_from_dict(self):
-        s = _make_space()
-        agent = MagicMock()
-        s.enter("a1", agent)
-        s.exit("a1")
-        assert "a1" not in s.agents
-
-    def test_exit_nonexistent_agent_no_error(self):
-        s = _make_space()
-        s.exit("ghost")  # should not raise
-
-    def test_other_agents_unaffected_after_exit(self):
-        s = _make_space()
-        a1, a2 = MagicMock(), MagicMock()
-        s.enter("a1", a1)
-        s.enter("a2", a2)
-        s.exit("a1")
-        assert "a2" in s.agents
-        assert "a1" not in s.agents
-
-    def test_exit_then_reenter(self):
-        s = _make_space()
-        agent = MagicMock()
-        s.enter("a1", agent)
-        s.exit("a1")
-        s.enter("a1", agent)
-        assert "a1" in s.agents
-
-
-# ── TestUpdate ─────────────────────────────────────────────────────────────────
-
-
-class TestUpdate:
-    def test_update_returns_none(self):
-        s = _make_space()
-        assert s.update() is None
-
-    def test_update_callable_multiple_times(self):
-        s = _make_space()
-        for _ in range(5):
-            s.update()  # must not raise
-
-
-# ── TestSpaceCreator ───────────────────────────────────────────────────────────
+def _create(spaces_def, sim=None):
+    module = SimpleNamespace(Market=Market, Labor=Labor)
+    with patch("EcoSimpy.space.importlib.import_module", return_value=module) as imp:
+        creator = SpaceCreator(sim or _sim(), spaces_def)
+    imp.assert_called_once_with("spaces")
+    return creator
 
 
 class TestSpaceCreator:
-    def test_spaces_dict_empty_when_no_defs(self):
-        model = _make_model()
-        with patch("EcoSimpy.space.importlib.import_module", return_value=MagicMock()):
-            creator = SpaceCreator(model, [])
-        assert creator.spaces == {}
+    def test_new_format(self):
+        creator = _create({"Market": {"space_type": "Market"}})
+        assert isinstance(creator.spaces["Market"], Market)
+        assert creator.spaces["Market"].name == "Market"
 
-    def test_model_stored(self):
-        creator, model, _ = _make_creator()
-        assert creator.spaces_model is model
+    def test_type_defaults_to_name(self):
+        assert isinstance(_create({"Labor": {}}).spaces["Labor"], Labor)
 
-    def test_space_added_to_spaces_dict(self):
-        creator, _, _ = _make_creator(space_name="forest")
-        assert "forest" in creator.spaces
+    def test_old_format(self):
+        creator = _create([{"space_type": "Market", "space_name": "M1"},
+                           {"space_type": "Labor", "space_name": "L1"}])
+        assert list(creator.spaces) == ["M1", "L1"]
 
-    def test_imports_spaces_module(self):
-        model = _make_model()
-        fake_module = MagicMock()
-        fake_module.MySpace = MagicMock(return_value=MagicMock())
-        with patch("EcoSimpy.space.importlib.import_module", return_value=fake_module) as mock_import:
-            SpaceCreator(model, _space_def("MySpace", "s1"))
-            mock_import.assert_called_once_with("spaces")
+    def test_two_spaces_same_type(self):
+        creator = _create({"M1": {"space_type": "Market"}, "M2": {"space_type": "Market"}})
+        assert creator.spaces["M1"] is not creator.spaces["M2"]
+        assert all(isinstance(s, Market) for s in creator.spaces.values())
 
-    def test_space_class_called_with_model_name_variables(self):
-        variables = {"size": 5}
-        model = _make_model()
-        fake_instance = MagicMock()
-        fake_class = MagicMock(return_value=fake_instance)
-        fake_module = MagicMock()
-        fake_module.TargetSpace = fake_class
-        with patch("EcoSimpy.space.importlib.import_module", return_value=fake_module):
-            creator = SpaceCreator(model, _space_def("TargetSpace", "ts1", variables))
-        fake_class.assert_called_once_with(model, "ts1", variables)
+    def test_spaces_get_simulation(self):
+        sim = _sim()
+        creator = _create({"Market": {}}, sim)
+        assert creator.spaces_simulation is sim
+        assert creator.spaces["Market"].simulation is sim
 
-    def test_multiple_spaces_all_registered(self):
-        model = _make_model()
-        fake_module = MagicMock()
-        fake_module.TypeA = MagicMock(return_value=MagicMock())
-        fake_module.TypeB = MagicMock(return_value=MagicMock())
-        defs = [
-            {"space_type": "TypeA", "space_name": "sa", "space_variables": {}},
-            {"space_type": "TypeB", "space_name": "sb", "space_variables": {}},
-        ]
-        with patch("EcoSimpy.space.importlib.import_module", return_value=fake_module):
-            creator = SpaceCreator(model, defs)
-        assert "sa" in creator.spaces
-        assert "sb" in creator.spaces
+    def test_empty(self):
+        assert _create(None).spaces == {}
 
-    def test_missing_attribute_on_module_does_not_register_space(self):
-        """If eval raises NameError (attr missing), space is not added."""
-        model = _make_model()
-        fake_module = MagicMock(spec=[])  # no attributes → AttributeError via eval
-        with patch("EcoSimpy.space.importlib.import_module", return_value=fake_module):
-            # NameError path: eval("self.sps.NoSuchSpace") will raise AttributeError
-            # caught as NameError path in SpaceCreator — spaces dict stays empty
-            try:
-                creator = SpaceCreator(model, _space_def("NoSuchSpace", "x"))
-                assert "x" not in creator.spaces
-            except Exception:
-                pass  # any exception is acceptable; key point is no zombie entry
+    def test_undefined_class_fails(self):
+        # the 'except NameError' does not catch the AttributeError raised by eval
+        with pytest.raises(AttributeError):
+            _create({"Ghost": {}})

@@ -1,436 +1,366 @@
 # -*- coding: utf-8 -*-
 """
-Hybrid tests for src/EcoSimpy/observer.py
-  - Smoke: importability and interface surface
-  - Unit: Observer.__init__, add_observables_keys, update_observation_keys,
-          define_observable_vars, create_observables, append_observation,
-          set_observation, basic_observation, create_dataframe, save_dataframe,
-          observe, ObserverCreator
+Tests for EcoSimpy.observer
+
+Unit : Observer (buffer, observation, parquet file: flush / close,
+       column types, compatibility methods), ObserverCreator
 """
 
+import os
+from types import SimpleNamespace
 
-
-# ===========================================================================
-# Note: the test_unknown_class_name_raises_attribute_error test documents 
-# a bug in observer.py: ObserverCreator catches the NameError from eval() 
-# in the first try block but the second try block still unconditionally 
-# references self.observer_class, which was never assigned, producing an 
-# unhandled AttributeError. The two try blocks should be merged or an 
-# else clause used.
-# The test is currently written to document the existing behaviour, not to
-# assert the intended behaviour (which is that an unknown class name should not raise an error).
-# ===========================================================================
-
-
-import pytest
-import datetime
 import pandas as pd
-from unittest.mock import MagicMock, patch, call
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
 
+from EcoSimpy.modelFormat import DEFAULT_ROLE
 from EcoSimpy.observer import Observer, ObserverCreator
 
 
-# ── helpers ────────────────────────────────────────────────────────────────────
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _sim(scenario="S1", run=0):
+    return SimpleNamespace(name="Sim", agents={},
+                           schedule=SimpleNamespace(scenario_name=scenario, run_nr=run))
 
 
-def _make_schedule(scenario_name="Sc1", run_nr=0):
-    s = MagicMock()
-    s.scenario_name = scenario_name
-    s.run_nr = run_nr
-    return s
+def _observer(tmp_path, agent_vars=("c", "k"), kind="agent", flush_rows=None, sim=None):
+    return Observer("obs", sim or _sim(), "Firm", agent_vars, str(tmp_path),
+                    entity_kind=kind, flush_rows=flush_rows)
 
 
-def _make_model(model_name="M1", schedule=None):
-    m = MagicMock()
-    m.name = model_name
-    m.schedule = schedule or _make_schedule()
-    return m
+def _entity(name="Firm_0", **values):
+    return SimpleNamespace(name=name, **values)
 
 
-def _make_simulation(sim_name="Sim1"):
-    s = MagicMock()
-    s.name = sim_name
-    return s
-
-
-def _make_observer(
-    name="obs1",
-    model=None,
-    simulation=None,
-    entity_class="AgentA",
-    agent_vars=None,
-    path_to_results="results/",
-):
-    """Return a fully-constructed Observer with the given parameters."""
-    if model is None:
-        model = _make_model()
-    if simulation is None:
-        simulation = _make_simulation()
-    if agent_vars is None:
-        agent_vars = ["wealth", "age"]
-    return Observer(name, model, simulation, entity_class, agent_vars, path_to_results)
-
-
-# ── TestSmoke ──────────────────────────────────────────────────────────────────
-
-
-class TestSmoke:
-    def test_import_observer(self):
-        from EcoSimpy.observer import Observer
-        assert Observer is not None
-
-    def test_import_observer_creator(self):
-        from EcoSimpy.observer import ObserverCreator
-        assert ObserverCreator is not None
-
-    def test_observer_callable(self):
-        assert callable(Observer)
-
-    def test_observer_creator_callable(self):
-        assert callable(ObserverCreator)
-
-    def test_observer_expected_methods(self):
-        for method in [
-            "define_observable_entity", "add_observables_keys",
-            "update_observation_keys", "define_observable_vars",
-            "basic_observation", "create_observables",
-            "append_observation", "set_observation",
-            "create_dataframe", "save_dataframe", "observe",
-        ]:
-            assert hasattr(Observer, method), f"Missing method: {method}"
-
-
-# ── TestObserverInit ───────────────────────────────────────────────────────────
-
+# ===========================================================================
+# Observer — initialization
+# ===========================================================================
 
 class TestObserverInit:
-    def test_name_stored(self):
-        obs = _make_observer(name="my_obs")
-        assert obs.name == "my_obs"
-
-    def test_model_stored(self):
-        model = _make_model()
-        obs = _make_observer(model=model)
-        assert obs.model is model
-
-    def test_simulation_stored(self):
-        sim = _make_simulation()
-        obs = _make_observer(simulation=sim)
+    def test_attributes(self, tmp_path):
+        sim = _sim()
+        obs = Observer("obs", sim, "Firm", ("c", "k"), str(tmp_path))
+        assert obs.name == "obs"
         assert obs.simulation is sim
+        assert obs.schedule is sim.schedule
+        assert obs.observable_entity == "Firm"
+        assert obs.entity_kind == "agent"
+        assert obs.agent_vars == ["c", "k"]
+        assert obs.path_to_results == str(tmp_path)
+        assert obs.flush_rows == Observer.DEFAULT_FLUSH_ROWS
+        assert (obs.obs_no, obs.buffered_rows, obs.step) == (0, 0, 0)
+        assert obs.writer is None and obs.closed is False and obs.observations is None
 
-    def test_schedule_taken_from_model(self):
-        sched = _make_schedule()
-        model = _make_model(schedule=sched)
-        obs = _make_observer(model=model)
-        assert obs.schedule is sched
+    def test_columns_for_agents(self, tmp_path):
+        obs = _observer(tmp_path)
+        assert obs.columns == ["simulation", "observer", "scenario", "run", "step",
+                               "time", "agent_name", "agent_role", "c", "k"]
+        assert obs.buffer == {column: [] for column in obs.columns}
 
-    def test_observable_entity_stored(self):
-        obs = _make_observer(entity_class="MyAgent")
-        assert obs.observable_entity == "MyAgent"
+    def test_columns_for_spaces(self, tmp_path):
+        obs = _observer(tmp_path, kind="space")
+        assert obs.entity_name_key == "space_name"
+        assert "space_name" in obs.columns and "agent_name" not in obs.columns
+        assert "agent_role" not in obs.columns
 
-    def test_agent_vars_stored(self):
-        obs = _make_observer(agent_vars=["x", "y"])
-        assert obs.agent_vars == ["x", "y"]
+    def test_invalid_entity_kind(self, tmp_path):
+        with pytest.raises(ValueError, match="entity_kind"):
+            _observer(tmp_path, kind="scenario")
 
-    def test_path_to_results_stored(self):
-        obs = _make_observer(path_to_results="out/")
-        assert obs.path_to_results == "out/"
+    def test_filename(self, tmp_path):
+        obs = _observer(tmp_path)
+        assert os.path.dirname(obs.filename) == str(tmp_path)
+        assert os.path.basename(obs.filename).startswith("Sim_obs_")
+        assert obs.filename.endswith(".parquet")
+        assert ":" not in os.path.basename(obs.filename)
+        assert not os.path.exists(obs.filename)  # created only on the first flush
 
-    def test_obs_no_starts_at_zero(self):
-        obs = _make_observer()
-        assert obs.obs_no == 0
+    def test_role(self, tmp_path):
+        obs = Observer("obs", _sim(), "Firm", ("c",), str(tmp_path), entity_role="exporter")
+        assert obs.observable_role == "exporter"
 
-    def test_filename_starts_none(self):
-        obs = _make_observer()
-        assert obs.filename is None
+    def test_role_defaults(self, tmp_path):
+        assert _observer(tmp_path).observable_role == DEFAULT_ROLE
 
-    def test_first_flag_is_true(self):
-        obs = _make_observer()
-        assert obs.first is True
+    def test_space_observer_has_no_role(self, tmp_path):
+        obs = Observer("obs", _sim(), "Market", ("D_t",), str(tmp_path),
+                       entity_kind="space", entity_role="exporter")
+        assert obs.observable_role is None
 
-    def test_observation_starts_none(self):
-        obs = _make_observer()
-        assert obs.observation is None
-
-
-# ── TestAddObservablesKeys ─────────────────────────────────────────────────────
-
-
-class TestAddObservablesKeys:
-    def test_keys_present(self):
-        obs = _make_observer()
-        for key in ["model", "simulation", "observer", "scenario", "run", "step", "time", "agent_name"]:
-            assert key in obs.observables_keys
-
-    def test_model_name_correct(self):
-        obs = _make_observer(model=_make_model(model_name="Eco"))
-        assert obs.observables_keys["model"] == ["Eco"]
-
-    def test_simulation_name_correct(self):
-        obs = _make_observer(simulation=_make_simulation(sim_name="S42"))
-        assert obs.observables_keys["simulation"] == ["S42"]
-
-    def test_observer_name_correct(self):
-        obs = _make_observer(name="watcher")
-        assert obs.observables_keys["observer"] == ["watcher"]
-
-    def test_scenario_name_correct(self):
-        sched = _make_schedule(scenario_name="ScA")
-        obs = _make_observer(model=_make_model(schedule=sched))
-        assert obs.observables_keys["scenario"] == ["ScA"]
-
-    def test_run_starts_at_zero(self):
-        obs = _make_observer()
-        assert obs.observables_keys["run"] == [0]
-
-    def test_step_starts_at_zero(self):
-        obs = _make_observer()
-        assert obs.observables_keys["step"] == [0]
-
-    def test_agent_name_is_space(self):
-        obs = _make_observer()
-        assert obs.observables_keys["agent_name"] == [" "]
-
-    def test_time_is_iso_string(self):
-        obs = _make_observer()
-        # Must be parseable as ISO date
-        datetime.datetime.fromisoformat(obs.observables_keys["time"][0])
+    def test_custom_flush_rows(self, tmp_path):
+        assert _observer(tmp_path, flush_rows="5").flush_rows == 5
 
 
-# ── TestDefineObservableVars ───────────────────────────────────────────────────
+class TestDefineObservableEntity:
+    def test_valid(self, tmp_path):
+        obs = _observer(tmp_path)
+        obs.define_observable_entity("agents")
+        assert obs.observable_entity == "agents"
 
-
-class TestDefineObservableVars:
-    def test_vars_initialised_in_agent_observables(self):
-        obs = _make_observer(agent_vars=["health", "money"])
-        assert "health" in obs.agent_observables
-        assert "money" in obs.agent_observables
-
-    def test_initial_values_are_zero_lists(self):
-        obs = _make_observer(agent_vars=["v1"])
-        assert obs.agent_observables["v1"] == [0]
-
-    def test_agent_observation_initialised_to_space(self):
-        obs = _make_observer(agent_vars=["v1"])
-        assert obs.agent_observation["v1"] == " "
-
-    def test_raises_if_entity_class_is_none(self):
-        model = _make_model()
-        sim = _make_simulation()
+    def test_invalid(self, tmp_path):
         with pytest.raises(ValueError):
-            Observer("obs", model, sim, None, ["v1"], "results/")
+            _observer(tmp_path).define_observable_entity("ghost")
 
 
-# ── TestCreateObservables ──────────────────────────────────────────────────────
+# ===========================================================================
+# Observer — observation
+# ===========================================================================
+
+class TestObserve:
+    def test_row_appended(self, tmp_path):
+        sim = _sim(scenario="Base", run=2)
+        obs = _observer(tmp_path, sim=sim)
+        obs.observe(3, _entity(c=1.5, k=2))
+        row = {column: values[0] for column, values in obs.buffer.items()}
+        assert row["simulation"] == "Sim"
+        assert row["observer"] == "obs"
+        assert row["scenario"] == "Base"
+        assert row["run"] == 2
+        assert row["step"] == 3
+        assert row["agent_name"] == "Firm_0"
+        assert (row["c"], row["k"]) == (1.5, 2)
+        assert isinstance(row["time"], str)
+
+    def test_counters(self, tmp_path):
+        obs = _observer(tmp_path)
+        for step in range(3):
+            obs.observe(step, _entity(c=1, k=1))
+        assert obs.obs_no == 3
+        assert obs.buffered_rows == 3
+        assert obs.step == 2
+
+    def test_agent_role_recorded(self, tmp_path):
+        obs = Observer("obs", _sim(), "Firm", ("c",), str(tmp_path), entity_role="exporter")
+        obs.observe(0, SimpleNamespace(name="Firm_0", role="exporter", c=1))
+        obs.observe(0, _entity(c=1))  # entity without role: the observer role
+        assert obs.buffer["agent_role"] == ["exporter", "exporter"]
+
+    def test_agent_role_in_file(self, tmp_path):
+        obs = _observer(tmp_path)
+        obs.observe(0, SimpleNamespace(name="Firm_0", role="r1", c=1, k=2))
+        table = pq.read_table(obs.close())
+        assert table.column("agent_role").to_pylist() == ["r1"]
+
+    def test_space_observation_has_no_role(self, tmp_path):
+        obs = _observer(tmp_path, kind="space")
+        obs.observe(0, _entity(name="Market", c=1, k=2))
+        assert "agent_role" not in obs.buffer
+
+    def test_missing_variable_recorded_as_none(self, tmp_path):
+        obs = _observer(tmp_path)
+        obs.observe(0, _entity(c=1))
+        assert obs.buffer["k"] == [None]
+
+    def test_scenario_and_run_read_at_observation_time(self, tmp_path):
+        sim = _sim()
+        obs = _observer(tmp_path, sim=sim)
+        obs.observe(0, _entity(c=1, k=1))
+        sim.schedule.scenario_name, sim.schedule.run_nr = "S2", 1
+        obs.observe(0, _entity(c=1, k=1))
+        assert obs.buffer["scenario"] == ["S1", "S2"]
+        assert obs.buffer["run"] == [0, 1]
+
+    def test_observation_time_computed_once_per_step(self, tmp_path):
+        obs = _observer(tmp_path)
+        obs.step = 1
+        obs.observation_time()
+        obs._time = "cached"
+        assert obs.observation_time() == "cached"
+        obs.step = 2
+        assert obs.observation_time() != "cached"
 
 
-class TestCreateObservables:
-    def test_observables_contains_key_columns(self):
-        obs = _make_observer(agent_vars=["wealth"])
-        for key in ["model", "simulation", "observer", "scenario", "run", "step", "time", "agent_name", "wealth"]:
-            assert key in obs.observables
+# ===========================================================================
+# Observer — parquet file
+# ===========================================================================
 
-    def test_observables_is_merged_dict(self):
-        obs = _make_observer(agent_vars=["v1", "v2"])
-        assert "v1" in obs.observables
-        assert "v2" in obs.observables
-        assert "model" in obs.observables
+class TestFlushAndClose:
+    def test_flush_without_rows_writes_nothing(self, tmp_path):
+        obs = _observer(tmp_path)
+        obs.flush()
+        assert obs.writer is None and not os.path.exists(obs.filename)
 
+    def test_flush_writes_and_empties_buffer(self, tmp_path):
+        obs = _observer(tmp_path)
+        obs.observe(0, _entity(c=1, k=2))
+        obs.flush()
+        assert os.path.exists(obs.filename)
+        assert obs.buffered_rows == 0
+        assert all(values == [] for values in obs.buffer.values())
 
-# ── TestUpdateObservationKeys ──────────────────────────────────────────────────
+    def test_automatic_flush_by_row_groups(self, tmp_path):
+        obs = _observer(tmp_path, flush_rows=2)
+        for step in range(5):
+            obs.observe(step, _entity(c=step, k=0))
+        assert obs.buffered_rows == 1
+        filename = obs.close()
+        meta = pq.ParquetFile(filename).metadata
+        assert meta.num_rows == 5
+        assert meta.num_row_groups == 3
 
+    def test_close_returns_filename(self, tmp_path):
+        obs = _observer(tmp_path)
+        obs.observe(0, _entity(c=1, k=2))
+        assert obs.close() == obs.filename
+        assert obs.closed is True
+        assert pq.read_table(obs.filename).num_rows == 1
 
-class TestUpdateObservationKeys:
-    def test_updates_all_keys(self):
-        sched = _make_schedule(scenario_name="ScX", run_nr=3)
-        model = _make_model(model_name="Eco", schedule=sched)
-        sim = _make_simulation(sim_name="SimX")
-        obs = _make_observer(name="obsX", model=model, simulation=sim)
-        obs.step = 7
-        obs.update_observation_keys()
-        assert obs.observation_keys["model"] == "Eco"
-        assert obs.observation_keys["simulation"] == "SimX"
-        assert obs.observation_keys["observer"] == "obsX"
-        assert obs.observation_keys["scenario"] == "ScX"
-        assert obs.observation_keys["run"] == 3
-        assert obs.observation_keys["step"] == 7
+    def test_close_without_observations(self, tmp_path):
+        obs = _observer(tmp_path)
+        assert obs.close() is None
+        assert not os.path.exists(obs.filename)
 
-    def test_time_is_iso_string(self):
-        obs = _make_observer()
-        obs.step = 0
-        obs.update_observation_keys()
-        datetime.datetime.fromisoformat(obs.observation_keys["time"])
+    def test_close_is_idempotent(self, tmp_path):
+        obs = _observer(tmp_path)
+        obs.observe(0, _entity(c=1, k=2))
+        assert obs.close() == obs.close() == obs.filename
+        empty = _observer(tmp_path, sim=SimpleNamespace(name="Other", schedule=_sim().schedule))
+        assert empty.close() is None and empty.close() is None
 
+    def test_flush_after_close_raises(self, tmp_path):
+        obs = _observer(tmp_path)
+        obs.close()
+        obs.observe(0, _entity(c=1, k=2))
+        with pytest.raises(RuntimeError, match="is closed"):
+            obs.flush()
 
-# ── TestAppendAndSetObservation ────────────────────────────────────────────────
-
-
-class TestAppendAndSetObservation:
-    def _obs_with_observation(self):
-        obs = _make_observer(agent_vars=["w"])
-        obs.observables = {"model": ["M"], "w": [10]}
-        obs.observation = {"model": "M2", "w": 20}
-        return obs
-
-    def test_append_observation_grows_lists(self):
-        obs = self._obs_with_observation()
-        obs.append_observation()
-        assert obs.observables["w"] == [10, 20]
-        assert obs.observables["model"] == ["M", "M2"]
-
-    def test_set_observation_overwrites_index_zero(self):
-        obs = self._obs_with_observation()
-        obs.set_observation()
-        assert obs.observables["w"] == [20]
-        assert obs.observables["model"] == ["M2"]
-
-
-# ── TestBasicObservation ───────────────────────────────────────────────────────
+    def test_compression_is_zstd(self, tmp_path):
+        obs = _observer(tmp_path)
+        obs.observe(0, _entity(c=1, k=2))
+        column = pq.ParquetFile(obs.close()).metadata.row_group(0).column(0)
+        assert column.compression == "ZSTD"
 
 
-class TestBasicObservation:
-    def _setup(self, agent_vars=None):
-        """Return observer whose model.agents_of_type returns one stub agent."""
-        if agent_vars is None:
-            agent_vars = ["wealth"]
-        sched = _make_schedule(scenario_name="Sc", run_nr=1)
-        model = _make_model(schedule=sched)
-        sim = _make_simulation()
-        obs = Observer("obs", model, sim, "AgentA", agent_vars, "results/")
+class TestColumnTypes:
+    def _schema(self, tmp_path, rows, flush_rows=None):
+        obs = _observer(tmp_path, agent_vars=("v",), flush_rows=flush_rows)
+        for step, value in enumerate(rows):
+            obs.observe(step, _entity(v=value))
+        return pq.read_table(obs.close()).schema
 
-        stub_agent = MagicMock()
-        stub_agent.wealth = 42
-        model.agents_of_type.return_value = {"a1": stub_agent}
-        return obs, stub_agent
+    def test_key_columns(self, tmp_path):
+        schema = self._schema(tmp_path, [1])
+        for column in ("simulation", "observer", "scenario", "time", "agent_name",
+                       "agent_role"):
+            assert schema.field(column).type == pa.string()
+        assert schema.field("run").type == pa.int64()
+        assert schema.field("step").type == pa.int64()
 
-    def test_sets_observation_on_first_call(self):
-        obs, _ = self._setup()
-        obs.observe(step=1)
-        assert obs.observables["wealth"][0] == 42
+    def test_numeric_variables_are_float64(self, tmp_path):
+        assert self._schema(tmp_path, [1, 2]).field("v").type == pa.float64()
 
-    def test_first_flag_becomes_false_after_first_observe(self):
-        obs, _ = self._setup()
-        obs.observe(step=1)
-        assert obs.first is False
+    def test_int_then_float_blocks_keep_one_type(self, tmp_path):
+        schema = self._schema(tmp_path, [1, 2.5], flush_rows=1)
+        assert schema.field("v").type == pa.float64()
 
-    def test_appends_on_second_call(self):
-        obs, stub = self._setup()
-        obs.observe(step=1)
-        stub.wealth = 99
-        obs.observe(step=2)
-        assert 99 in obs.observables["wealth"]
+    def test_null_first_block(self, tmp_path):
+        obs = _observer(tmp_path, agent_vars=("v",), flush_rows=1)
+        obs.observe(0, _entity())
+        obs.observe(1, _entity(v=3))
+        table = pq.read_table(obs.close())
+        assert table.column("v").to_pylist() == [None, 3.0]
 
-    def test_step_stored_on_observe(self):
-        obs, _ = self._setup()
-        obs.observe(step=5)
-        assert obs.step == 5
+    def test_string_variable(self, tmp_path):
+        assert self._schema(tmp_path, ["a", "b"]).field("v").type == pa.string()
 
-
-# ── TestCreateDataframe ────────────────────────────────────────────────────────
+    def test_incompatible_types_between_blocks(self, tmp_path):
+        obs = _observer(tmp_path, agent_vars=("v",), flush_rows=1)
+        obs.observe(0, _entity(v=1.0))
+        with pytest.raises(TypeError, match="changed type"):
+            obs.observe(1, _entity(v="abc"))
 
 
-class TestCreateDataframe:
-    def test_creates_dataframe(self):
-        obs = _make_observer(agent_vars=["v1"])
-        obs.observables = {"model": ["M"], "v1": [1]}
-        obs.create_dataframe()
-        assert isinstance(obs.observations, pd.DataFrame)
+class TestCompatibilityMethods:
+    def test_save_dataframe_closes(self, tmp_path):
+        obs = _observer(tmp_path)
+        obs.observe(0, _entity(c=1, k=2))
+        assert obs.save_dataframe("ignored.csv") == obs.filename
+        assert obs.closed
 
-    def test_dataframe_has_correct_columns(self):
-        obs = _make_observer(agent_vars=["score"])
-        obs.observables = {"model": ["M"], "score": [7]}
-        obs.create_dataframe()
-        assert "model" in obs.observations.columns
-        assert "score" in obs.observations.columns
+    def test_create_dataframe(self, tmp_path):
+        obs = _observer(tmp_path)
+        for step in range(3):
+            obs.observe(step, _entity(c=step, k=step * 2))
+        df = obs.create_dataframe()
+        assert df is obs.observations
+        assert list(df.columns) == obs.columns
+        assert df["step"].tolist() == [0, 1, 2]
+        assert df["k"].tolist() == [0.0, 2.0, 4.0]
 
-    def test_dataframe_has_correct_values(self):
-        obs = _make_observer(agent_vars=["x"])
-        obs.observables = {"x": [5, 10]}
-        obs.create_dataframe()
-        assert list(obs.observations["x"]) == [5, 10]
-
-
-# ── TestSaveDataframe ──────────────────────────────────────────────────────────
-
-
-class TestSaveDataframe:
-    def test_saves_csv_to_correct_path(self, tmp_path):
-        obs = _make_observer(path_to_results=str(tmp_path) + "/")
-        obs.observables = {"x": [1, 2]}
-        obs.create_dataframe()
-        obs.save_dataframe("out.csv")
-        expected = str(tmp_path) + "/out.csv"
-        assert obs.filename == expected
-
-    def test_csv_file_actually_written(self, tmp_path):
-        obs = _make_observer(path_to_results=str(tmp_path) + "/")
-        obs.observables = {"x": [3, 4]}
-        obs.create_dataframe()
-        obs.save_dataframe("data.csv")
-        import os
-        assert os.path.exists(str(tmp_path) + "/data.csv")
-
-    def test_csv_content_correct(self, tmp_path):
-        obs = _make_observer(path_to_results=str(tmp_path) + "/")
-        obs.observables = {"val": [7, 8]}
-        obs.create_dataframe()
-        obs.save_dataframe("check.csv")
-        df = pd.read_csv(str(tmp_path) + "/check.csv")
-        assert list(df["val"]) == [7, 8]
+    def test_create_dataframe_without_observations(self, tmp_path):
+        df = _observer(tmp_path).create_dataframe()
+        assert isinstance(df, pd.DataFrame) and df.empty
+        assert list(df.columns)[-2:] == ["c", "k"]
 
 
-# ── TestObserverCreator ────────────────────────────────────────────────────────
+# ===========================================================================
+# ObserverCreator
+# ===========================================================================
+
+def _agent_obs_def(name="Firm_obs1", agent="Firm", obs_vars=("c",), role=None):
+    a_def = {"observer_type": "Observer", "observer_name": name,
+             "observer_agent": agent, "observable_vars": list(obs_vars)}
+    if role is not None:
+        a_def["observer_role"] = role
+    return a_def
+
+
+def _space_obs_def(name="Market_obs1", space="Market", obs_vars=("D_t",)):
+    return {"observer_type": "Observer", "observer_name": name,
+            "observer_space": space, "observable_vars": list(obs_vars)}
 
 
 class TestObserverCreator:
-    def _observer_def(self, obs_type="Observer", obs_name="obs1", obs_agent="AgentA", obs_vars=None):
-        return [{
-            "observer_type": obs_type,
-            "observer_name": obs_name,
-            "observer_agent": obs_agent,
-            "observable_vars": obs_vars or ["wealth"],
-        }]
-
-    def test_observers_dict_empty_when_no_defs(self):
-        model = _make_model()
-        sim = _make_simulation()
-        creator = ObserverCreator(model, sim, [], "results/")
+    def test_empty(self, tmp_path):
+        creator = ObserverCreator(_sim(), [], str(tmp_path))
         assert creator.observers == {}
+        assert creator.observers_by_agent == {} and creator.observers_by_space == {}
+        assert creator.observers_by_role == {}
 
-    def test_unknown_class_name_raises_attribute_error(self):
-        """ObserverCreator catches the NameError from eval() but its second try
-        block still references self.observer_class (never assigned), so an
-        AttributeError propagates — this documents the current behaviour."""
-        model = _make_model()
-        sim = _make_simulation()
-        obs_def = self._observer_def(obs_type="NonExistentClass123")
-        with pytest.raises(AttributeError):
-            ObserverCreator(model, sim, obs_def, "results/")
+    def test_agent_and_space_observers(self, tmp_path):
+        sim = _sim()
+        creator = ObserverCreator(sim, [_agent_obs_def(), _space_obs_def()], str(tmp_path))
+        firm_obs, market_obs = creator.observers["Firm_obs1"], creator.observers["Market_obs1"]
+        assert firm_obs.entity_kind == "agent" and firm_obs.agent_vars == ["c"]
+        assert market_obs.entity_kind == "space" and market_obs.agent_vars == ["D_t"]
+        assert creator.agent_observers == {"Firm_obs1": firm_obs}
+        assert creator.space_observers == {"Market_obs1": market_obs}
+        assert creator.observers_by_agent == {"Firm": {"Firm_obs1": firm_obs}}
+        assert creator.observers_by_space == {"Market": {"Market_obs1": market_obs}}
+        assert creator.observers_by_role == {"Firm": {DEFAULT_ROLE: {"Firm_obs1": firm_obs}}}
+        assert firm_obs.observable_role == DEFAULT_ROLE
+        assert market_obs.observable_role is None
+        assert firm_obs.simulation is sim
+        assert firm_obs.path_to_results == str(tmp_path)
 
-    def test_creates_observer_instance_when_valid_class(self):
-        """Use Observer itself as the type so eval('Observer') resolves."""
-        model = _make_model()
-        model.agents_of_type.return_value = {}
-        sim = _make_simulation()
-        obs_def = self._observer_def(obs_type="Observer", obs_name="my_obs")
-        creator = ObserverCreator(model, sim, obs_def, "results/")
-        assert "my_obs" in creator.observers
-        assert isinstance(creator.observers["my_obs"], Observer)
+    def test_two_observers_same_agent_type(self, tmp_path):
+        creator = ObserverCreator(_sim(), [_agent_obs_def("o1"), _agent_obs_def("o2")],
+                                  str(tmp_path))
+        assert set(creator.observers_by_agent["Firm"]) == {"o1", "o2"}
 
-    def test_model_stored(self):
-        model = _make_model()
-        sim = _make_simulation()
-        creator = ObserverCreator(model, sim, [], "results/")
-        assert creator.model is model
+    def test_observers_by_role(self, tmp_path):
+        creator = ObserverCreator(_sim(), [
+            _agent_obs_def("Firm_exporter_obs1", role="exporter"),
+            _agent_obs_def("Firm_domestic_obs1", role="domestic"),
+            _agent_obs_def("Household_obs1", agent="Household"),
+        ], str(tmp_path))
+        by_role = creator.observers_by_role
+        assert {t: {r: list(o) for r, o in roles.items()} for t, roles in by_role.items()} == {
+            "Firm": {"exporter": ["Firm_exporter_obs1"], "domestic": ["Firm_domestic_obs1"]},
+            "Household": {DEFAULT_ROLE: ["Household_obs1"]},
+        }
+        assert set(creator.observers_by_agent["Firm"]) == {"Firm_exporter_obs1",
+                                                           "Firm_domestic_obs1"}
+        assert creator.observers["Firm_exporter_obs1"].observable_role == "exporter"
+        files = {o.filename for o in creator.observers.values()}
+        assert len(files) == 3
 
-    def test_simulation_stored(self):
-        model = _make_model()
-        sim = _make_simulation()
-        creator = ObserverCreator(model, sim, [], "results/")
-        assert creator.simulation is sim
-
-    def test_path_to_results_stored(self):
-        model = _make_model()
-        sim = _make_simulation()
-        creator = ObserverCreator(model, sim, [], "my_path/")
-        assert creator.path_to_results == "my_path/"
+    def test_unknown_observer_type(self, tmp_path, capsys):
+        a_def = dict(_agent_obs_def(), observer_type="GhostObserver")
+        with pytest.raises(Exception):
+            ObserverCreator(_sim(), [a_def], str(tmp_path))
+        assert "GhostObserver" in capsys.readouterr().out

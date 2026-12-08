@@ -12,9 +12,13 @@ import random as rnd
 import datetime as dt
 import time
 
-#from .model import Model
 from .schedule import ScheduleCreator
 from .scenario import ScenarioCreator
+from .modelFormat import (normalize_model_defs, normalize_agents,
+                          normalize_spaces, group_agents_by_type_and_role,
+                          DEFAULT_ROLE)
+from .scenarioFormat import (normalize_scenarios_defs, normalize_scenarios,
+                             normalize_vars)
 from .agent import AgentPopulationCreator
 from .space import SpaceCreator
 from .observer import ObserverCreator
@@ -45,6 +49,8 @@ class Simulation(object):
         path_to_runs (str): Path to output runs directory
         agents (dict): Dictionary of active agents in the simulation
         agents_by_type (dict): Dictionary of agents organized by type
+        agents_by_role (dict): Agents organized by type and role
+            ({agent_type: {agent_role: {agent_name: agent}}})
         spaces (dict): Dictionary of space objects in the simulation
         schedule (Schedule): The simulation schedule
         scenarios (dict): Dictionary of scenario objects
@@ -97,16 +103,20 @@ class Simulation(object):
         if clean_run:
             if os.path.exists(self.path_to_runs):
                 for file in os.listdir(self.path_to_runs):
-                    if file.endswith(".csv"):
+                    if file.endswith((".csv", ".parquet")):
                         os.remove(os.path.join(self.path_to_runs, file))
 
         # Initialize the model from a json file
+        # Both the old (lists) and the new (dicts) formats are accepted;
+        # the definitions are kept in the new format from here on
         with open(self.model_file) as read_file:
-            self.json_model_defs = json.load(read_file)
+            self.json_model_defs = normalize_model_defs(json.load(read_file))
 
         # Initialize the simulation from a json file
+        # Both the old (lists) and the new (dicts) formats are accepted;
+        # the definitions are kept in the new format from here on
         with open(self.scenarios_file) as read_file:
-            self.json_scenarios_defs = json.load(read_file)
+            self.json_scenarios_defs = normalize_scenarios_defs(json.load(read_file))
 
 
         sys.path.insert(0, self.path_to_app)
@@ -134,12 +144,26 @@ class Simulation(object):
         simulation schedule using the factory pattern.
         """
 
+        if not isinstance(self.json_model_defs, dict):
+            raise ValueError("Model definitions are not loaded or invalid.")
+
+        if not isinstance(self.json_scenarios_defs, dict):
+            raise ValueError("Scenario definitions are not loaded or invalid.")
+
         # Simulation Name
-        self.name = self.json_model_defs["simulation_name"]
-        self.agents_list = self.json_model_defs['agents']
-        self.agents_init_dict = self.json_scenarios_defs["scenarios"][0]["agents_init"]
-        self.model_name = self.json_model_defs['model_name']
-        self.schedule_def = self.json_model_defs['schedule']
+        self.name = self.json_model_defs.get("simulation_name")
+        self.agents_list = list(normalize_agents(self.json_model_defs.get('agents')).values())
+
+        scenarios = normalize_scenarios(self.json_scenarios_defs.get("scenarios"))
+        if not scenarios:
+            raise ValueError("No scenarios found in scenario definitions.")
+        first_scenario = next(iter(scenarios.values()))
+        self.agents_init_dict = first_scenario.get("agents_init", {})
+
+        self.spaces_init = first_scenario.get('spaces_init', {})
+
+        self.model_name = self.json_model_defs.get('model_name')
+        self.schedule_def = self.json_model_defs.get('schedule')
 
 
 
@@ -148,7 +172,13 @@ class Simulation(object):
         self.spaces = dict()
         self.agents = dict()
         self.agents_by_type = dict()
+        self.agents_by_role = dict()
+        self.observers = dict()
         self.agent_observers = dict()
+        self.space_observers = dict()
+        self.observers_by_agent = dict()
+        self.observers_by_role = dict()
+        self.observers_by_space = dict()
 
         # Generates the observers definition list
         self.generate_observers_def()
@@ -184,68 +214,116 @@ class Simulation(object):
 
 
 
+
+#### Observer Creation
     def create_observers(self, observers_def, path_to_runs):
         """
         Access the ObserverFactory (ObserverCreator).
         Create the Observers
         """
-        self.agent_observers = {}
-        self.agent_observers_def = observers_def
-        self.agent_observers_pop = ObserverCreator(self, self,
-                                                   self.agent_observers_def, path_to_runs)
-        self.agent_observers = self.agent_observers_pop.observers
+        self.observers_def = observers_def
+        self.observers_pop = ObserverCreator(self,
+                                             self.observers_def,
+                                             path_to_runs)
+        self.observers = self.observers_pop.observers
+        self.agent_observers = self.observers_pop.agent_observers
+        self.space_observers = self.observers_pop.space_observers
+        self.observers_by_agent = self.observers_pop.observers_by_agent
+        self.observers_by_role = self.observers_pop.observers_by_role
+        self.observers_by_space = self.observers_pop.observers_by_space
+        # kept for compatibility with code that used the old attribute names
+        self.agent_observers_def = self.observers_def
+        self.agent_observers_pop = self.observers_pop
 
 
 
-#### Observer Creation
+    @staticmethod
+    def agent_observer_name(agent_type, agent_role=DEFAULT_ROLE):
+        """ Name of the observer of the agents of a type and role
+        (<type>_obs1 for the default role, <type>_<role>_obs1 otherwise).
+        The name is part of the observation file name. """
+        if agent_role == DEFAULT_ROLE:
+            return f"{agent_type}_obs1"
+        return f"{agent_type}_{agent_role}_obs1"
+
     def generate_observers_def(self):
         """Generates the observers definition list
+
+        There is one agent observer (so one observation file) for each
+        agent_type and agent_role with has_observer true in at least one of
+        its populations in model.json. The observed variables are the ones
+        with observed true in agents_init (scenarios.json) for the agent_type.
         """
         self.observers_def_list = []
-        self.agent_observable_var = []
 
-        for an_agent in self.agents_list:
-            if an_agent["has_observer"]:
-                observer_agent = an_agent["agent_type"]
-                existing_observers = [
-                    obs for obs in self.observers_def_list 
-                    if obs["observer_name"].startswith(observer_agent + "_obs")
-                ]
+        agents_groups = group_agents_by_type_and_role(self.json_model_defs.get('agents'))
+        for agent_type, roles in agents_groups.items():
+            agent_vars = self.agents_init_dict.get(agent_type)
+            if agent_vars is None:
+                continue
+            obs_vars = [var_name
+                        for var_name, var in normalize_vars(agent_vars, agent_type).items()
+                        if var.get("observed", False)]
+            for agent_role, populations in roles.items():
+                if not any(a_def.get("has_observer", False)
+                           for a_def in populations.values()):
+                    continue
+                self.observers_def_list.append({
+                    "observer_type": "Observer",
+                    "observer_name": self.agent_observer_name(agent_type, agent_role),
+                    "observer_agent": agent_type,
+                    "observer_role": agent_role,
+                    "observable_vars": list(obs_vars)
+                })
 
-                if existing_observers:
-                    n = len(existing_observers) + 1
-                else:
-                    n = 1
-
-                observer_name = f"{observer_agent}_obs{n}"
-                an_agent_obs_vars = self.agents_init_dict.get(observer_agent)
-                self.obs_vars = []
-
-                if an_agent_obs_vars is not None:
-                    for var in an_agent_obs_vars:
-                        if var["observed"]:
-                            self.obs_vars.append(var["var_name"])
-
-                    self.an_observer_def = {
-                        "observer_type": "Observer",
-                        "observer_name": observer_name,
-                        "observer_agent": observer_agent,
-                        "observable_vars": self.obs_vars
-                    }
-                    self.observers_def_list.append(self.an_observer_def)
+        self.generate_space_observers_def()
 
         return self.observers_def_list
+
+    def generate_space_observers_def(self):
+        """Adds to the observers definition list one observer for each space
+        with has_observer true in model.json. The observed variables are the
+        ones with observed true in spaces_init (scenarios.json), found by the
+        space name or, if absent, by the space type.
+        """
+        spaces_def = normalize_spaces(self.json_model_defs.get('spaces'))
+        for space_name, space_def in spaces_def.items():
+            if not space_def.get("has_observer", False):
+                continue
+            space_vars = self.spaces_init.get(space_name)
+            if space_vars is None:
+                space_vars = self.spaces_init.get(space_def.get("space_type"))
+            if space_vars is None:
+                print(f"Space {space_name} has an observer but no variables "
+                      "in spaces_init (simulation.py)")
+                continue
+            obs_vars = [var_name
+                        for var_name, var in normalize_vars(space_vars, space_name).items()
+                        if var.get("observed", False)]
+            self.observers_def_list.append({
+                "observer_type": "Observer",
+                "observer_name": f"{space_name}_obs1",
+                "observer_space": space_name,
+                "observable_vars": obs_vars
+            })
 
 
 ### Scenario
     def create_scenarios(self):
         """ Scenario creation """
-        self.scenarios_def = self.json_scenarios_defs['scenarios']
+        self.scenarios_def = []
+        if self.json_scenarios_defs is not None:
+            self.scenarios_def = self.json_scenarios_defs.get('scenarios') or {}
+
         self.scenarios_factory = ScenarioCreator(self,
                                                  self.scenarios_def)
         self.scenarios = self.scenarios_factory.scenarios
-        self.active_scenario = next(iter(self.scenarios.values()))
-        print(f"Active scenario set to {self.active_scenario.name} (simulation.py)")
+        if self.scenarios:
+            self.active_scenario = next(iter(self.scenarios.values()))
+            print(f"Active scenario set to {self.active_scenario.name} (simulation.py)")
+        else:
+            self.active_scenario = None
+            print("No scenarios were defined (simulation.py)")
 
 
 
@@ -267,19 +345,18 @@ class Simulation(object):
 
     def pre_simulation(self):
         """ Executes routines pre simulation"""
-        for space in self.spaces.values():
-            space.create_vars()
+        pass
 
     def post_simulation(self):
         """ Executes the routines post simulation """
-        for observer_name, observer in self.agent_observers.items():
-            observer.create_dataframe()
-            self.now = dt.datetime.now().isoformat(timespec='minutes').replace(":", "_")
-            self.filename = "_".join([self.name,
-                                     observer_name,
-                                      self.now, '.csv'])
-            observer.save_dataframe(self.filename)
-            print(f"Observer data saved to {self.filename} (simulation.py)")
+        # The observers write their parquet files during the simulation;
+        # closing them writes the last rows of each buffer.
+        for observer_name, observer in self.observers.items():
+            self.filename = observer.close()
+            if self.filename is None:
+                print(f"Observer {observer_name} made no observations (simulation.py)")
+            else:
+                print(f"Observer data saved to {self.filename} (simulation.py)")
 
 
 
@@ -311,14 +388,17 @@ class Simulation(object):
         by the agents included in the "agents_init" part of 
         the scenarios file
         """
-        self.agents_original_def = self.json_model_defs['agents']
-        self.agents_def = []
+        if self.json_model_defs is None:
+            raise RuntimeError("Model definitions have not been loaded")
 
-        for an_agent_def in self.agents_original_def:
+        self.agents_original_def = normalize_agents(self.json_model_defs.get('agents'))
+        self.agents_def = {}
+
+        for agent_prefix, an_agent_def in self.agents_original_def.items():
 
             agent_class = an_agent_def["agent_type"]
             if agent_class in self.agents_to_create:
-                self.agents_def.append(an_agent_def)
+                self.agents_def[agent_prefix] = an_agent_def
 
 
         self.agents_pop = AgentPopulationCreator(self, 
@@ -327,6 +407,7 @@ class Simulation(object):
 
         self.agents = self.agents_pop.get_agents()
         self.agents_by_type = self.agents_pop.get_all_agents_by_type()
+        self.agents_by_role = self.agents_pop.get_all_agents_by_role()
 
 
 
@@ -335,8 +416,21 @@ class Simulation(object):
         if agent_type in self.agents_by_type:
           return self.agents_by_type[agent_type]
         else:
-            #print(f"There is no agent of type {agent_type} in the Simulation (simulation.py)")
+            print(f"There is no agent of type {agent_type} in the Simulation (simulation.py)")
             return {}
+
+    def agents_of_role(self, agent_type, agent_role=DEFAULT_ROLE):
+        """ Returns a dict with the agents with an specific type and role """
+        agents = self.agents_by_role.get(agent_type, {}).get(agent_role)
+        if agents is None:
+            print(f"There is no agent of type {agent_type} with role "
+                  f"{agent_role} in the Simulation (simulation.py)")
+            return {}
+        return agents
+
+    def agents_roles(self, agent_type):
+        """ Returns the roles of the agents of a type """
+        return list(self.agents_by_role.get(agent_type, {}))
 
     def agents_number(self):
         """ Returns how many agents we have in the 
@@ -366,44 +460,42 @@ class Simulation(object):
             if agent_name in self.agents:
                 yield self.agents[agent_name]
 
+    def _add_agent(self, agent_name, agent):
+        """ Includes an agent in the agents dicts (by name, type and role) """
+        self.agents[agent_name] = agent
+        self.agents_by_type.setdefault(agent.type, dict())[agent_name] = agent
+        role = getattr(agent, 'role', DEFAULT_ROLE)
+        (self.agents_by_role.setdefault(agent.type, dict())
+                            .setdefault(role, dict()))[agent_name] = agent
+
+    def _remove_agent(self, agent_name, where):
+        """ Deletes an agent from the agents dicts (by name, type and role) """
+        try:
+            agent = self.agents.pop(agent_name)
+        except KeyError:
+            print("There is no agent named", agent_name,
+                  " in the " + where + " (simulation.py)")
+            return
+        self.agents_by_type.get(agent.type, {}).pop(agent_name, None)
+        role = getattr(agent, 'role', DEFAULT_ROLE)
+        self.agents_by_role.get(agent.type, {}).get(role, {}).pop(agent_name, None)
+
     def enter_model(self, agent_name, agent):
-            """ An agent enters the model (is included in agents dict) """
-            self.agents[agent_name] = agent
-
-            if agent.type not in self.agents_by_type:
-                self.agents_by_type[agent.type] = dict()
-            self.agents_by_type[agent.type][agent_name] = agent
-
+        """ An agent enters the model (is included in agents dict) """
+        self._add_agent(agent_name, agent)
 
     def exit_model(self, agent_name):
         """ An agent exits the model (is deleted from agents dict) """
-        try:
-            agent = self.agents.pop(agent_name)
-            del self.agents_by_type[agent.type][agent_name]
-        except KeyError:
-            print("There is no agent named", agent_name,
-                " in the model (simulation.py)")
-
+        self._remove_agent(agent_name, "model")
 
     def enter_simulation(self, agent_name, agent):
-            """ An agent enters the simulation (is included in agents dict) """
-            #if agent_name not in self.agents:
-            self.agents[agent_name] = agent
-
-            if agent.type not in self.agents_by_type:
-                self.agents_by_type[agent.type] = dict()
-            self.agents_by_type[agent.type][agent_name] = agent
-
+        """ An agent enters the simulation (is included in agents dict) """
+        self._add_agent(agent_name, agent)
 
     def exit_simulation(self, agent_name):
         """ An agent exits the simulation (is deleted from agents dict) """
-        try:
-            agent = self.agents.pop(agent_name)
-            del self.agents_by_type[agent.type][agent_name]
-        except KeyError:
-            print("There is no agent named", agent_name,
-                " in the simulation (simulation.py)")
-            
+        self._remove_agent(agent_name, "simulation")
+
 
 
 ##### Spaces
@@ -411,7 +503,11 @@ class Simulation(object):
         """ Access SpaceFactory (SpaceCreator) and create space objects
             for the simulation from the json definition
         """
-        self.spaces_def = self.json_model_defs['spaces']
+        if self.json_model_defs is None:
+            raise RuntimeError("Model definitions have not been loaded")
+
+        self.spaces_def = normalize_spaces(self.json_model_defs.get('spaces'))
+
         self.spaces_factory = SpaceCreator(self, self.spaces_def)
         self.spaces = self.spaces_factory.spaces
 

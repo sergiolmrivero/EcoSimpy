@@ -1,0 +1,1 @@
+/home/rivero/.local/bin/.venv/bin/python -m pip install -e /home/rivero/Dropbox/Workspace_Current/Projects/Apps/EcoSim/EcoSimpy_dev/EcoSimpy

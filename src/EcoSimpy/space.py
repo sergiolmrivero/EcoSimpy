@@ -3,28 +3,21 @@
 The space class and the associated classes
 """
 from collections import OrderedDict
-
+from .entityVars import EntityVarsCreator
+from .modelFormat import normalize_spaces
 
 class Space(object):
     """ The space class """
-    def __init__(self, model, name,
-                # actions_set_file,
-                # action_class,
-                 variables = None):
+    def __init__(self, simulation, name):
         """ Initialize Space Class """
 
-        self.model = model
+        self.simulation = simulation
+        self.model = simulation 
         self.name = name
-        #self.actions_set_file = actions_set_file
-        #self.action_class = action_class
-        self.variables = variables
+        self.type = type(self).__name__
         self.agents = OrderedDict()
+        self.my_step = 0
 
-    def create_vars(self):
-        """Create Space Vars"""
-        if self.variables is not None:
-            for name, value in self.variables.items():
-                self.__setattr__(name, value)
 
     def enter(self, agent_name, agent):
         """ An agent enter the a space object """
@@ -42,6 +35,27 @@ class Space(object):
         This method is impmented by space subclass
         """
         pass
+
+    def dev_update(self, this_step):
+        """ Discrete Event Update - Updates the space and informs its observers.
+
+        Called by the schedule at each step, after the agents act
+        (the space counterpart of Agent.dev_step).
+        """
+        self.my_step = this_step
+        self.update()
+        self.inform_observers()
+
+    def inform_observers(self):
+        """ Inform the observers of the space (observation of the space variables) """
+        observers_by_space = getattr(self.simulation, 'observers_by_space', {})
+        for observer in observers_by_space.get(self.name, {}).values():
+            observer.observe(self.my_step, self)
+
+    def create_var(self, a_var_name, a_var_value):
+        """ Create a space variable """
+        self.__setattr__(a_var_name, a_var_value)
+
 
 
 
@@ -63,7 +77,7 @@ class SpaceCreator(object):
     This is the general Space class implementation
     Space implemented subclass must be used
     """
-    def __init__(self, model, spaces_def):
+    def __init__(self, simulation, spaces_def,):
         """
         The init method for space class creation
         Must be referred in the space subclass creation (using super)
@@ -72,18 +86,17 @@ class SpaceCreator(object):
         #sys.path.insert(0, self.simulation_folder)
         self.sps = importlib.import_module("spaces")
         self.spaces = dict()
-        self.spaces_model = model
+        self.spaces_simulation = simulation
         self.space_class = ""
-        for space_def in spaces_def:
+        # Accepts the old list of spaces or the new dict {name: space}
+        for space_name, space_def in normalize_spaces(spaces_def).items():
             self.space_type = space_def['space_type']
-            self.space_name = space_def['space_name']
-            self.space_variables = space_def['space_variables']
+            self.space_name = space_name
             try:
                 a_space = "self.sps" + "." + self.space_type
                 self.space_class = eval(a_space)
-                self.new_space = self.space_class(self.spaces_model,
-                                                  self.space_name,
-                                                  self.space_variables)
+                self.new_space = self.space_class(self.spaces_simulation,
+                                                  self.space_name)
                 self.spaces[self.space_name] = self.new_space
             except NameError:
                 print("Class Space does not know ", self.space_class)

@@ -5,9 +5,16 @@ Definition of the class Scenario
 """
 import datetime as dt
 import concurrent.futures
+from altair import param
+from altair import param
 import numpy as np
 
-from .agentVars import AgentVarsCreator
+from EcoSimpy import agent
+
+from .entityVars import EntityVar, EntityVarsCreator
+from .scenarioFormat import (normalize_parameters, normalize_entities_init,
+                             normalize_scenarios)
+
 
 
 class Scenario(object):
@@ -17,43 +24,82 @@ class Scenario(object):
     Manages scenario execution, parameters, variables, and agent initialization.
     """
     def __init__(self, simulation, name,
-                 parameters, variables, agents_init):
-        """Initialize a Scenario (with yaml definitions) """
+                 parameters, variables, agents_init, spaces_init):
+        """Initialize a Scenario (with json definitions) """
         self.simulation = simulation
         self.name = name
-        self.parameters = parameters
-        self.variables = variables
-        self.agents_init = agents_init
-        
+        # Accepts both the old (lists) and the new (dicts) scenario format
+        self.parameters = normalize_parameters(parameters)
+        self.variables = normalize_entities_init(variables)
+        self.agents_init = normalize_entities_init(agents_init)
+        self.spaces_init = normalize_entities_init(spaces_init)
+
+        # Parameters are initialized dynamically from the scenario definition.
+        # Declare commonly used parameters here so static type checkers know
+        # that they are Scenario attributes.
+        self.no_of_runs: int = 1
+        self.reset_each_run: bool = False
+        self.step_unit: str = "step"
+        self.step_interval: float = 1
+        self.no_of_steps: int = 10
+
+        self.agents_vars_generator = EntityVarsCreator(self.name,
+                                                self.simulation,
+                                                self,
+                                                self.agents_init
+                                                )
+
+        self.spaces_vars_generator = EntityVarsCreator(self.name,
+                                                       self.simulation,
+                                                       self,
+                                                       self.spaces_init
+                                                       )
+
+        self.scenario_vars = {}
+
+
+
+
         self.initialize_parameters()
+        self.create_variables(self.variables)
         self.initialize_variables()
 
-        self.vars_generator = AgentVarsCreator(self.name,
-                                         self.simulation,
-                                         self,
-                                         self.agents_init)
-        
 
-    def initialize_parameters(self):
-        """
-        Initialize the scenario parameters
-        The parameters (names and values) 
-        come from scenario json definition
-        """
-        for parameter in self.parameters:
-            self.parameter_name = parameter['parameter_name']
-            self.parameter_value = parameter['parameter_value']
-            setattr(self, self.parameter_name, self.parameter_value)
 
-    def initialize_variables(self):
+
+    def initialize_parameters(self): 
+        """
+        Initialize scenario parameters
+        The scenario parameters come from the json scenario definition
+        """
+        for param_name, param_value in self.parameters.items():
+            self.__setattr__(param_name, param_value)
+
+
+    def create_variables(self, variables):
         """
         Initialize scenario variables
         The scenario variables come from the yaml scenario definition
         """
-        for variable in self.variables:
-            self.variable_name = variable['var_name']
-            self.variable_value = variable['var_init_value']
-            setattr(self, self.variable_name, self.variable_value)
+        for scenario, scenario_vars in normalize_entities_init(variables).items():
+            for var_name, scenario_var in scenario_vars.items():
+                self.scenario_vars[var_name] = EntityVar(
+                                                        var_name,
+                                                        scenario_var.get('var_type', 'deterministic'),
+                                                        scenario_var.get('var_dist'),
+                                                        scenario_var.get('var_value')
+                                                )
+
+    def initialize_variables(self):
+        """
+        Initialize the scenario variables
+        The scenario variables come from the yaml scenario definition
+        """
+        for var_name, var in self.scenario_vars.items():
+            var_value = var.generate_value()
+            self.__setattr__(var_name, var_value)
+
+    
 
     def initialize_schedule(self):
         """ Initialize the schedule depending on type of schedule """
@@ -76,10 +122,10 @@ class Scenario(object):
     def pre_scenario(self):
         """ Initializes the scenario parameters, 
         variable, schedule, agents vars etc. """
-        #print(f"Initializing scenario {self.name} wwith parameters {self.parameters} and variables {self.variables} (scenario.py)")
         self.initialize_parameters()
         self.initialize_variables()
         self.initialize_schedule()
+        self.initialize_spaces()
         self.initialize_agents()
 
     def pre_run(self):
@@ -130,13 +176,17 @@ class Scenario(object):
         #                             observer_name,
         #                              self.now, '.csv'])
         #    observer.save_dataframe(self.filename)
+
+
+
+    ### Agents and Agent Variables Initialization
     
     def initialize_agents(self):
         """Initialize the agents """
+        self.agents_vars = self.agents_vars_generator.initialize_entities_vars(self.simulation.agents_by_type)
         
-        self.agents_vars = self.vars_generator.initialize_agents_vars()
         for agent_type, agent_vars in self.agents_vars.items():
-            for agent  in self.simulation.agents_of_type(agent_type).values():
+            for agent in self.simulation.agents_of_type(agent_type).values():
                 agent.set_active_scenario(self)
                 self.init_an_agent_vars(agent, agent_vars)
 
@@ -158,6 +208,49 @@ class Scenario(object):
         for var_name, var in agent_vars.items():
             var_value = var.generate_value()
             agent.create_var(var.name, var_value)   
+
+
+    ### Spaces and Space Variables Initialization
+
+    def initialize_spaces(self):
+        """Initialize the spaces variables (spaces_init in scenarios.json).
+
+        A spaces_init entry may be keyed by the space name or by the space
+        type (class); the name has precedence.
+        """
+        spaces = self.simulation.spaces
+        spaces_ids = {**{space.type: space for space in spaces.values()}, **spaces}
+        self.spaces_vars = self.spaces_vars_generator.initialize_entities_vars(spaces_ids)
+
+        for space in spaces.values():
+            space_vars = self.vars_of_space(space)
+            if space_vars:
+                self.init_a_space_vars(space, space_vars)
+
+    def vars_of_space(self, space):
+        """ Returns the variables of a space, by its name or by its type """
+        if space.name in self.spaces_vars:
+            return self.spaces_vars[space.name]
+        return self.spaces_vars.get(space.type, {})
+
+    def initialize_one_space_vars(self, space):
+        """ Initialize the vars of one space """
+        self.init_a_space_vars(space, self.vars_of_space(space))
+
+    def initialize_one_space_var(self, var_name, space_name, space):
+        """ Initialize the vars of one space """
+        space_var = self.spaces_vars.get(space_name, self.vars_of_space(space)).get(var_name)
+        if space_var:
+            var_value = space_var.generate_value()
+            space.create_var(space_var.name, var_value)
+
+    def init_a_space_vars(self, space, space_vars):
+        """ Initialize the vars of one space """
+        for var_name, var in space_vars.items():
+            var_value = var.generate_value()
+            space.create_var(var.name, var_value)
+
+
     
     def get_scenario_variable(self, var_name):
         """ Returns a dict with the scenario variables and their values """
@@ -181,12 +274,14 @@ class ScenarioCreator(object):
     def __init__(self, simulation, scenarios_def):
         self.scenarios = dict()
         self.simulation = simulation
-        for scenario_def in scenarios_def:
+        # Accepts the old list of scenarios or the new dict {name: scenario}
+        for scenario_name, scenario_def in normalize_scenarios(scenarios_def).items():
             self.scenario_type = scenario_def['scenario_type']
-            self.scenario_name = scenario_def['scenario_name']
+            self.scenario_name = scenario_name
             self.scenario_parameters = scenario_def['scenario_parameters']
             self.scenario_variables = scenario_def['scenario_variables']
             self.agents_init = scenario_def['agents_init']
+            self.spaces_init = scenario_def['spaces_init']
             try:
                 a_scenario = self.scenario_type
                 self.scenario_class = eval(a_scenario)
@@ -194,7 +289,8 @@ class ScenarioCreator(object):
                                                         self.scenario_name,
                                                         self.scenario_parameters,
                                                         self.scenario_variables,
-                                                        self.agents_init)            
+                                                        self.agents_init,
+                                                        self.spaces_init)            
                 self.scenarios[self.scenario_name] = self.new_scenario
             except NameError:
                 print("Class does not know ", self.scenario_name, " (scenario.py)")

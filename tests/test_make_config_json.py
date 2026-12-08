@@ -1,189 +1,90 @@
 # -*- coding: utf-8 -*-
 """
-Hybrid tests for EcoSimpy.make_config_json
+Tests for EcoSimpy.make_config_json
 
-Smoke  : module and function importability
-Unit   : get_abs_path, get_path_connector,
-         make_config_json, generate_config_file
+Unit : get_abs_path, get_path_connector, make_config_json,
+       generate_config_file
 """
 
+import importlib
 import json
 import os
+
 import pytest
-from unittest.mock import patch
+
+from EcoSimpy.make_config_json import (get_abs_path, get_path_connector,
+                                       make_config_json, generate_config_file)
+
+# EcoSimpy.make_config_json (the attribute) is the function: get the module
+mcj = importlib.import_module("EcoSimpy.make_config_json")
+
+PATH_KEYS = {"app", "runs", "results", "analisys", "models", "scenarios"}
 
 
-# ===========================================================================
-# 1. Smoke tests
-# ===========================================================================
-
-class TestSmoke:
-    def test_module_importable(self):
-        from EcoSimpy import make_config_json  # noqa: F401
-
-    def test_get_abs_path_exists(self):
-        from EcoSimpy.make_config_json import get_abs_path
-        assert callable(get_abs_path)
-
-    def test_get_path_connector_exists(self):
-        from EcoSimpy.make_config_json import get_path_connector
-        assert callable(get_path_connector)
-
-    def test_make_config_json_exists(self):
-        from EcoSimpy.make_config_json import make_config_json
-        assert callable(make_config_json)
-
-    def test_generate_config_file_exists(self):
-        from EcoSimpy.make_config_json import generate_config_file
-        assert callable(generate_config_file)
+def _read(directory):
+    with open(os.path.join(directory, "config.json")) as f:
+        return json.load(f)
 
 
-# ===========================================================================
-# 2. get_abs_path
-# ===========================================================================
+class TestHelpers:
+    def test_get_abs_path(self, tmp_path):
+        assert get_abs_path(str(tmp_path), "a", "..", "b") == str(tmp_path / "b")
 
-class TestGetAbsPath:
-    def test_returns_absolute_path(self):
-        from EcoSimpy.make_config_json import get_abs_path
-        result = get_abs_path("/tmp", "subdir", "file.json")
-        assert os.path.isabs(result)
+    def test_get_abs_path_relative(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        assert get_abs_path("x") == str(tmp_path / "x")
 
-    def test_joins_parts(self):
-        from EcoSimpy.make_config_json import get_abs_path
-        result = get_abs_path("/tmp", "models", "model.json")
-        assert result.endswith(os.path.join("models", "model.json"))
+    @pytest.mark.parametrize("os_name, connector", [("posix", "/"), ("nt", "\\")])
+    def test_get_path_connector(self, monkeypatch, os_name, connector):
+        monkeypatch.setattr(mcj.os, "name", os_name)
+        assert get_path_connector() == connector
 
-    def test_single_part(self):
-        from EcoSimpy.make_config_json import get_abs_path
-        result = get_abs_path("/tmp/mydir")
-        assert result == os.path.abspath("/tmp/mydir")
-
-    def test_normalises_relative_path(self):
-        from EcoSimpy.make_config_json import get_abs_path
-        result = get_abs_path(".", "subdir")
-        assert os.path.isabs(result)
-
-
-# ===========================================================================
-# 3. get_path_connector
-# ===========================================================================
-
-class TestGetPathConnector:
-    def test_posix_returns_forward_slash(self):
-        from EcoSimpy.make_config_json import get_path_connector
-        with patch("os.name", "posix"):
-            assert get_path_connector() == "/"
-
-    def test_windows_returns_backslash(self):
-        from EcoSimpy.make_config_json import get_path_connector
-        with patch("os.name", "nt"):
-            assert get_path_connector() == "\\"
-
-    def test_other_os_returns_forward_slash(self):
-        from EcoSimpy.make_config_json import get_path_connector
-        with patch("os.name", "java"):
-            assert get_path_connector() == "/"
-
-
-# ===========================================================================
-# 4. make_config_json
-# ===========================================================================
 
 class TestMakeConfigJson:
-    def test_returns_true_for_existing_directory(self, tmp_path):
-        from EcoSimpy.make_config_json import make_config_json
+    def test_creates_valid_file(self, tmp_path):
         assert make_config_json(str(tmp_path)) is True
+        config = _read(tmp_path)
+        assert set(config) == {"Description", "License", "paths"}
+        assert config["License"] == "GPL-3.0"
+        assert set(config["paths"]) == PATH_KEYS
 
-    def test_returns_false_for_nonexistent_directory(self, tmp_path):
-        from EcoSimpy.make_config_json import make_config_json
-        missing = str(tmp_path / "does_not_exist")
-        assert make_config_json(missing) is False
-
-    def test_creates_config_json_file(self, tmp_path):
-        from EcoSimpy.make_config_json import make_config_json
+    def test_paths(self, tmp_path):
         make_config_json(str(tmp_path))
-        assert (tmp_path / "config.json").exists()
+        paths = _read(tmp_path)["paths"]
+        assert paths["app"] == str(tmp_path)
+        for key in PATH_KEYS - {"app"}:
+            assert paths[key] == str(tmp_path / key) + os.sep
 
-    def test_config_json_is_valid_json(self, tmp_path):
-        from EcoSimpy.make_config_json import make_config_json
+    def test_relative_directory(self, tmp_path, monkeypatch):
+        (tmp_path / "sim").mkdir()
+        monkeypatch.chdir(tmp_path)
+        make_config_json("sim")
+        assert _read(tmp_path / "sim")["paths"]["app"] == str(tmp_path / "sim")
+
+    def test_default_is_current_directory(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        assert make_config_json() is True
+        assert _read(tmp_path)["paths"]["app"] == str(tmp_path)
+
+    def test_missing_directory(self, tmp_path, capsys):
+        missing = tmp_path / "missing"
+        assert make_config_json(str(missing)) is False
+        assert not missing.exists()
+        assert "Directory does not exist" in capsys.readouterr().out
+
+    def test_overwrites_existing_file(self, tmp_path):
+        (tmp_path / "config.json").write_text("old content")
         make_config_json(str(tmp_path))
-        with open(tmp_path / "config.json") as f:
-            data = json.load(f)
-        assert isinstance(data, dict)
+        assert "paths" in _read(tmp_path)
 
-    def test_config_has_required_top_level_keys(self, tmp_path):
-        from EcoSimpy.make_config_json import make_config_json
+    def test_success_message(self, tmp_path, capsys):
         make_config_json(str(tmp_path))
-        with open(tmp_path / "config.json") as f:
-            data = json.load(f)
-        assert "Description" in data
-        assert "Version" in data
-        assert "License" in data
-        assert "paths" in data
+        assert "generated successfully" in capsys.readouterr().out
 
-    def test_paths_section_has_all_keys(self, tmp_path):
-        from EcoSimpy.make_config_json import make_config_json
-        make_config_json(str(tmp_path))
-        with open(tmp_path / "config.json") as f:
-            data = json.load(f)
-        for key in ("app", "models", "scenarios", "runs", "results", "analisys", "models", "scenarios"):
-            assert key in data["paths"], f"Missing paths key: {key}"
-
-    def test_app_path_matches_target_dir(self, tmp_path):
-        from EcoSimpy.make_config_json import make_config_json
-        make_config_json(str(tmp_path))
-        with open(tmp_path / "config.json") as f:
-            data = json.load(f)
-        assert data["paths"]["app"] == os.path.abspath(str(tmp_path))
-
-    def test_paths_are_absolute(self, tmp_path):
-        from EcoSimpy.make_config_json import make_config_json
-        make_config_json(str(tmp_path))
-        with open(tmp_path / "config.json") as f:
-            data = json.load(f)
-        for key, val in data["paths"].items():
-            assert os.path.isabs(val), f"Path '{key}' is not absolute: {val}"
-
-    def test_version_value(self, tmp_path):
-        from EcoSimpy.make_config_json import make_config_json
-        make_config_json(str(tmp_path))
-        with open(tmp_path / "config.json") as f:
-            data = json.load(f)
-        assert data["Version"] == "0.0.2"
-
-    def test_no_file_written_when_dir_missing(self, tmp_path):
-        from EcoSimpy.make_config_json import make_config_json
-        missing = str(tmp_path / "ghost")
-        make_config_json(missing)
-        assert not (tmp_path / "ghost" / "config.json").exists()
-
-    def test_config_json_indented(self, tmp_path):
-        """File should be human-readable (indented), not a single line."""
-        from EcoSimpy.make_config_json import make_config_json
-        make_config_json(str(tmp_path))
-        raw = (tmp_path / "config.json").read_text()
-        assert "\n" in raw
-
-
-# ===========================================================================
-# 5. generate_config_file
-# ===========================================================================
 
 class TestGenerateConfigFile:
-    def test_creates_config_in_cwd(self, tmp_path):
-        from EcoSimpy.make_config_json import generate_config_file
-        original_cwd = os.getcwd()
-        try:
-            os.chdir(str(tmp_path))
-            generate_config_file()
-            assert (tmp_path / "config.json").exists()
-        finally:
-            os.chdir(original_cwd)
-
-    def test_delegates_to_make_config_json(self, tmp_path):
-        from EcoSimpy.make_config_json import generate_config_file
-        with patch("EcoSimpy.make_config_json.make_config_json") as mock_make:
-            mock_make.return_value = True
-            with patch("os.getcwd", return_value=str(tmp_path)):
-                generate_config_file()
-            mock_make.assert_called_once_with(str(tmp_path))
+    def test_creates_in_current_directory(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.chdir(tmp_path)
+        generate_config_file()
+        assert (tmp_path / "config.json").exists()
+        assert "Generated config.json file at" in capsys.readouterr().out
