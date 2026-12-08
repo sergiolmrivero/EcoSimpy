@@ -5,7 +5,8 @@ Definition of the class Observer
 The observations are written to a parquet file while the simulation runs:
 the observer keeps only a buffer of rows in memory (column lists) and writes
 it as a row group when it reaches flush_rows. In the file, repeated text
-columns (simulation, observer, scenario, time, agent/space name) are
+columns (simulation, observer, scenario, time, agent/space name, agent
+role) are
 dictionary encoded and everything is compressed (zstd), so the file is
 small and fast to write.
 """
@@ -17,15 +18,19 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from .modelFormat import DEFAULT_ROLE
+
 
 class Observer(object):
     """
     The observer classs - This class observe the agents (or the spaces)
     and collects data.
 
-    entity_kind is 'agent' (observes all agents of the type entity_class,
-    the observation file has an agent_name column) or 'space' (observes the
-    space named entity_class, the observation file has a space_name column).
+    entity_kind is 'agent' (observes the agents of the type entity_class
+    with the role entity_role, the observation file has the agent_name and
+    agent_role columns)
+    or 'space' (observes the space named entity_class, the observation file
+    has a space_name column; entity_role is not used).
 
     The observations go to path_to_results/<simulation>_<observer>_<time>.parquet
     (self.filename). Call close() at the end of the simulation to write the
@@ -37,7 +42,7 @@ class Observer(object):
     COMPRESSION = 'zstd'
 
     def __init__(self, name, simulation, entity_class, agent_vars, path_to_results,
-                 entity_kind='agent', flush_rows=None):
+                 entity_kind='agent', flush_rows=None, entity_role=None):
         """ Initialize the observer class """
         if entity_kind not in self.ENTITY_KINDS:
             raise ValueError(f"entity_kind must be one of {self.ENTITY_KINDS} (observer.py)")
@@ -46,6 +51,9 @@ class Observer(object):
         self.schedule = simulation.schedule
         self.observable_entity = entity_class
         self.entity_kind = entity_kind
+        # the role of the observed agents (None for space observers)
+        self.observable_role = ((entity_role or DEFAULT_ROLE)
+                                if entity_kind == 'agent' else None)
         self.entity_name_key = entity_kind + '_name'
         self.agent_vars = list(agent_vars)
         self.path_to_results = path_to_results
@@ -53,6 +61,8 @@ class Observer(object):
 
         self.keys_columns = ['simulation', 'observer', 'scenario', 'run', 'step',
                              'time', self.entity_name_key]
+        if entity_kind == 'agent':
+            self.keys_columns.append('agent_role')
         self.columns = self.keys_columns + self.agent_vars
         self.buffer = {column: [] for column in self.columns}
         self.buffered_rows = 0
@@ -92,6 +102,8 @@ class Observer(object):
         buffer['step'].append(self.step)
         buffer['time'].append(self.observation_time())
         buffer[self.entity_name_key].append(entity.name)
+        if self.entity_kind == 'agent':
+            buffer['agent_role'].append(getattr(entity, 'role', self.observable_role))
         for var_name in self.agent_vars:
             # a variable not (yet) created in the entity is recorded as null
             buffer[var_name].append(getattr(entity, var_name, None))
@@ -193,7 +205,8 @@ class ObserverCreator(object):
         self.simulation = simulation
         self.path_to_results = path_to_results
         self.observers = {}
-        self.observers_by_agent = {}
+        self.observers_by_agent = {}   # {agent_type: {observer_name: observer}}
+        self.observers_by_role = {}    # {agent_type: {agent_role: {observer_name: observer}}}
         self.observers_by_space = {}
         self.agent_observers = {}
         self.space_observers = {}
@@ -201,13 +214,16 @@ class ObserverCreator(object):
         for observer in observer_def:
             self.observer_type = observer['observer_type']
             self.observer_name = observer['observer_name']
-            # 'observer_space' defines a space observer, 'observer_agent' an agent observer
+            # 'observer_space' defines a space observer, 'observer_agent' an agent
+            # observer (of the agents with role 'observer_role', default role if absent)
             if 'observer_space' in observer:
                 self.entity_kind = 'space'
                 self.observer_agent = observer['observer_space']
+                self.observer_role = None
             else:
                 self.entity_kind = 'agent'
                 self.observer_agent = observer['observer_agent']
+                self.observer_role = observer.get('observer_role') or DEFAULT_ROLE
             self.observable_vars = observer['observable_vars']
 
             self.observer_simulation = self.simulation
@@ -223,7 +239,8 @@ class ObserverCreator(object):
                                             self.observer_agent,
                                             self.observable_vars,
                                             self.path_to_results,
-                                            self.entity_kind)
+                                            self.entity_kind,
+                                            entity_role=self.observer_role)
                 self.observers[self.observer_name] = self.new_observer
                 if self.entity_kind == 'space':
                     by_entity, by_kind = self.observers_by_space, self.space_observers
@@ -231,6 +248,10 @@ class ObserverCreator(object):
                     by_entity, by_kind = self.observers_by_agent, self.agent_observers
                 by_kind[self.observer_name] = self.new_observer
                 by_entity.setdefault(self.observer_agent, {})[self.observer_name] = self.new_observer
+                if self.entity_kind == 'agent':
+                    (self.observers_by_role.setdefault(self.observer_agent, {})
+                                           .setdefault(self.observer_role, {})
+                     )[self.observer_name] = self.new_observer
             except NameError:
                 print("Class ", self.observer_type, " does not know ", self.observer_class)
 

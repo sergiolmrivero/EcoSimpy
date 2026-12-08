@@ -27,6 +27,7 @@ New format (dicts only, names are the keys):
      "schedule": {"MyMxSchd": {"schedule_type": "MixedSchedule"}},
      "spaces": {"Market": {"space_type": "Market", "has_observer": true}},
      "agents": {"Firm": {"agent_type": "Firm",
+                         "agent_role": "producer",
                          "agent_spaces": {"Market": true},
                          "no_of_agents": 100, "has_observer": true}}}
 
@@ -34,11 +35,17 @@ In the new format the key of "schedule" is the schedule_name, the key of
 "spaces" is the space_name and the key of "agents" is the agent_prefix.
 "agent_type" and "space_type" default to the key when omitted.
 
+"agent_role" (optional, both formats) is the role of the agents of a
+population. When omitted it is DEFAULT_ROLE. Populations with the same
+agent_type and different roles are kept apart by group_agents_by_type_and_role.
+
 Every function here accepts either format and returns the new (dict)
 format. The functions are idempotent. In the returned definitions each
 entry also carries its own name (schedule_name, space_name, agent_prefix),
 so code that reads those fields keeps working.
 """
+
+DEFAULT_ROLE = 'default'
 
 
 def _by_name(defs, name_field, what):
@@ -101,6 +108,7 @@ def normalize_agent_def(agent_def, agent_prefix=None):
         normalized['agent_prefix'] = agent_prefix
     normalized.setdefault('agent_type', normalized.get('agent_prefix'))
     normalized.setdefault('agent_prefix', normalized.get('agent_type'))
+    normalized['agent_role'] = normalized.get('agent_role') or DEFAULT_ROLE
     normalized['agent_spaces'] = normalize_agent_spaces(normalized.get('agent_spaces'))
     return normalized
 
@@ -115,6 +123,19 @@ def normalize_agents(agents_def):
     agents = _by_name([normalize_agent_def(a_def) for a_def in agents_def],
                       'agent_prefix', 'Agent population')
     return agents
+
+
+def group_agents_by_type_and_role(agents_def):
+    """ Returns {agent_type: {agent_role: {agent_prefix: agent_def}}}
+
+    The order of the definitions is kept: the types appear in the order of
+    their first population, and the roles of a type in the same way.
+    """
+    groups = {}
+    for agent_prefix, agent_def in normalize_agents(agents_def).items():
+        (groups.setdefault(agent_def['agent_type'], {})
+               .setdefault(agent_def['agent_role'], {}))[agent_prefix] = agent_def
+    return groups
 
 
 def active_spaces(agent_spaces):

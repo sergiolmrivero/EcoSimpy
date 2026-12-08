@@ -31,7 +31,7 @@ from .space import Space, SpaceCreator
 # Entity variables (agents, spaces and scenarios)
 from .entityVars import EntityVarsCreator, EntityVar
 from .scenarioFormat import normalize_scenarios_defs, normalize_scenarios
-from .modelFormat import normalize_model_defs
+from .modelFormat import normalize_model_defs, DEFAULT_ROLE
 
 # Observer-related classes
 from .observer import Observer, ObserverCreator

@@ -4,7 +4,9 @@ Definition of the class Agent
 """
 import importlib
 
-from .modelFormat import normalize_agent_def, normalize_agents, active_spaces
+from .modelFormat import (normalize_agent_def, group_agents_by_type_and_role,
+                          active_spaces, DEFAULT_ROLE)
+from .event import Event
 
 class Agent(object):
     """Basic agent class that represents an entity within a simulation.
@@ -17,12 +19,12 @@ class Agent(object):
         """
         agent_def = normalize_agent_def(agent_def)
         self.type = agent_def['agent_type']
+        self.role = agent_def['agent_role']
         self.name = agent_def['agent_prefix'] + '_' + str(agent_number)
         self.simulation = simulation
         self.model = simulation 
         self.active_scenario = scenario
         self.spaces = dict()
-        self.alive = True
         self.simulation.enter_simulation(self.name, self)
         for space_name in active_spaces(agent_def['agent_spaces']):
             try:
@@ -30,6 +32,8 @@ class Agent(object):
             except KeyError:
                 print("There is no space called ", space_name,
                       " in this simulation (agent.py)")
+        self.set_alive()
+        
 
     def enter_space(self, space_name):
         """ Agent enter space """
@@ -66,14 +70,18 @@ class Agent(object):
         """ Set the active scenario for the agent """
         self.active_scenario = a_scenario
 
-    def alive(self):
+    def set_alive(self):
         """ Agent set to alive """
         self.alive = True
 
-    def dead(self):
+    def set_dead(self):
         """ Agent set to dead """
         self.alive = False
         self.simulation.exit_simulation(self.name)
+
+    def is_alive(self):
+        """ Check if the agent is alive """
+        return self.alive
 
     def executionLoop(self):
         """ An Agent execution loop """
@@ -90,10 +98,10 @@ class DiscreteEventAgent(Agent):
     def __init__(self, simulation, scenario, agent_number, agent_def):
         """ Discrete Event Agent Initialization
         """
-        super().__init__(simulation, scenario, agent_number, agent_def)
+        super().__init__(simulation, scenario, agent_number, agent_def) 
         self.my_step = 0
 
-    def my_step(self):
+    def get_my_step(self):
         """ Returns the agent step """
         return self.my_step
 
@@ -106,8 +114,9 @@ class DiscreteEventAgent(Agent):
 
 
     def inform_observers(self):
-        """ Inform the observers of the agent """
-        for observer in self.simulation.observers_by_agent.get(self.type, {}).values():
+        """ Inform the observers of the agent (of its type and role) """
+        observers = self.simulation.observers_by_role.get(self.type, {}).get(self.role, {})
+        for observer in observers.values():
             observer.observe(self.my_step, self)
     
 
@@ -139,75 +148,58 @@ class EventAgent(Agent):
         self.my_step = this_step
         for a_space in self.spaces.values():
             for action in a_space.actions.values():
-                self.an_event = Event(self, self, action)
+                self.an_event = Event(self.my_step, action, agent=self)
                 self.an_event.set_status('active')
                 a_space.schedule.collect_event(self.an_event)
-
-    #  action(self.my_step)
-
-    # def set_memory(self, a_memory=None):
-    #     if a_memory is None:
-    #         self.memory = Memory(self)
-    #     else:
-    #         self.memory = a_memory
-
-    # def set_decision_mechanism(self, a_decision_mechanism=None):
-    #     if a_decision_mechanism is None:
-    #         self.decision_mechanism = Decision_Mechanism(self)
-    #     else:
-    #         self.decision_mechanism = a_decision_mechanism
-
-    # def update_event(self, event):
-    #     """ Update agent memory """
-    #     self.memory.update_event(event)
-
-    # def acts(self, an_event):
-    #     # Precisa reduzir o acoplamento aqui
-    #     an_event.set_status('active')
-    #     self.spaces[an_event.space_name].collect_event(an_event)
-
-    # def create_event(self, an_action):
-    #     return Event(self, self.a_space, an_action)
-
-
 
 
 class AgentPopulationCreator(object):
     """Creates and manages a population of agents from simulation configuration.
     
     This class generates multiple agent instances based on agent definitions
-    from the simulation configuration and organizes them by type for easy access.
+    from the simulation configuration and organizes them by type and by role
+    for easy access. The definitions are processed by agent_type and, inside
+    each type, by role (agent_role, DEFAULT_ROLE when omitted), so several
+    populations of the same type, with the same or different roles, are kept.
     Agent implementation subclasses must be properly defined in the agents module.
     """
     def __init__(self, simulation, scenario, agents_def):
         self.agents_module = simulation.path_to_simulation + "agents"
         self.ag = importlib.import_module("agents")
         self.agents = dict()
-        self.agents_by_type = dict()
+        self.agents_by_type = dict()   # {agent_type: {agent_name: agent}}
+        self.agents_by_role = dict()   # {agent_type: {agent_role: {agent_name: agent}}}
         self.agents_simulation = simulation
         self.scenario = scenario
         # Accepts the old list of agents or the new dict {agent_prefix: agent}
-        for agent_prefix, agent_def in normalize_agents(agents_def).items():
-            self.agent_type = agent_def['agent_type']
-            self.agent_prefix = agent_prefix
-            self.agent_population_size = int(agent_def['no_of_agents'])
-            try:
-                an_agent = "self.ag" + "." + self.agent_type
-                self.agent_class = eval(an_agent)
-                self.agents_by_type[self.agent_type] = dict()
-            except NameError:
-                print("class ", self.agent_type, " is not defined (agent.py)")
-            for agent_number in range(self.agent_population_size):
-                try:
-                    self.agent_name = self.agent_prefix + '_' + str(agent_number)
-                    self.new_agent = self.agent_class(self.agents_simulation,
-                                                    self.scenario,
-                                                    agent_number,
-                                                    agent_def)
-                    self.agents[self.agent_name] = self.new_agent
-                    self.agents_by_type[self.agent_type][self.agent_name] = self.new_agent
-                except NameError:
-                    print("Class ", self.ag, " does not know", self.agent_class, " (agent.py)")
+        for agent_type, roles in group_agents_by_type_and_role(agents_def).items():
+            self.agent_type = agent_type
+            self.agent_class = self.get_agent_class(agent_type)
+            agents_of_type = self.agents_by_type.setdefault(agent_type, dict())
+            roles_of_type = self.agents_by_role.setdefault(agent_type, dict())
+            for agent_role, populations in roles.items():
+                self.agent_role = agent_role
+                agents_of_role = roles_of_type.setdefault(agent_role, dict())
+                for agent_prefix, agent_def in populations.items():
+                    self.agent_prefix = agent_prefix
+                    self.agent_population_size = int(agent_def['no_of_agents'])
+                    for agent_number in range(self.agent_population_size):
+                        self.new_agent = self.agent_class(self.agents_simulation,
+                                                          self.scenario,
+                                                          agent_number,
+                                                          agent_def)
+                        self.agent_name = self.new_agent.name
+                        self.agents[self.agent_name] = self.new_agent
+                        agents_of_type[self.agent_name] = self.new_agent
+                        agents_of_role[self.agent_name] = self.new_agent
+
+    def get_agent_class(self, agent_type):
+        """ Returns the class agent_type of the agents module """
+        try:
+            return getattr(self.ag, agent_type)
+        except AttributeError:
+            raise AttributeError(f"class {agent_type} is not defined in the "
+                                 "agents module (agent.py)") from None
 
     def get_agents(self):
         """ Returns the agents of the simulation """
@@ -223,6 +215,20 @@ class AgentPopulationCreator(object):
     def get_all_agents_by_type(self):
         """ Returns a dict with the agents of each type in the simulation """
         return self.agents_by_type
+
+    def get_agents_by_role(self, agent_type, agent_role=DEFAULT_ROLE):
+        """ Returns the agents of a given type and role in the simulation """
+        try:
+            return self.agents_by_role[agent_type][agent_role]
+        except KeyError:
+            print(f"There is no agent of type {agent_type} with role "
+                  f"{agent_role} in the Simulation (agent.py)")
+
+    def get_all_agents_by_role(self):
+        """ Returns {agent_type: {agent_role: {agent_name: agent}}} """
+        return self.agents_by_role
+
+
 class AgentCreator(object):
     """Creates a single agent instance from simulation configuration.
     
