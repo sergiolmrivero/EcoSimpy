@@ -5,7 +5,10 @@
 #   utils/upload_new_version.sh          # upload to PyPI
 #   utils/upload_new_version.sh --test   # upload to TestPyPI
 #
-# Uploads only the files of the version in pyproject.toml
+# Manual fallback: releases are normally published by GitHub Actions
+# (.github/workflows/publish.yml) when a tag vX.Y.Z is pushed.
+#
+# Uploads only the files of the version in src/EcoSimpy/__init__.py
 # (dist/ecosimpy-<version>-*.whl and dist/ecosimpy-<version>.tar.gz).
 # Build them first with: python -m build
 #
@@ -25,7 +28,7 @@ if [[ "${1:-}" == "--test" ]]; then
 fi
 
 # ----------------------------------------------------------------- version
-VERSION="$("$PYTHON" -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")"
+VERSION="$(sed -n "s/^__version__ = ['\"]\([^'\"]*\)['\"]/\1/p" src/EcoSimpy/__init__.py)"
 WHEEL=(dist/ecosimpy-"$VERSION"-*.whl)
 SDIST="dist/ecosimpy-$VERSION.tar.gz"
 

@@ -1,0 +1,97 @@
+# Build EcoSimpy and publish it to PyPI with Trusted Publishing (no API token).
+#
+# - Push a tag vX.Y.Z (utils/release.sh does it)  -> tests, build, PyPI
+# - Run the workflow by hand (Actions > Publish)   -> tests, build, TestPyPI
+#
+# The tag must match __version__ in src/EcoSimpy/__init__.py.
+# One-time setup is described in README.md, section "Releasing".
+
+name: Publish
+
+on:
+  push:
+    tags: [ "v*.*.*" ]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        python-version: ["3.13", "3.14"]
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        python -m pip install pytest
+        pip install -r requirements.txt
+    - name: Test with pytest
+      run: pytest
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.13"
+    - name: Check that the tag matches the package version
+      if: startsWith(github.ref, 'refs/tags/')
+      run: |
+        VERSION="$(sed -n "s/^__version__ = ['\"]\([^'\"]*\)['\"]/\1/p" src/EcoSimpy/__init__.py)"
+        TAG="${GITHUB_REF_NAME#v}"
+        echo "tag: $TAG  package: $VERSION"
+        if [ "$TAG" != "$VERSION" ]; then
+          echo "::error::Tag v$TAG does not match __version__ $VERSION in src/EcoSimpy/__init__.py"
+          exit 1
+        fi
+    - name: Build sdist and wheel
+      run: |
+        python -m pip install --upgrade build twine
+        python -m build
+        python -m twine check --strict dist/*
+    - uses: actions/upload-artifact@v4
+      with:
+        name: dist
+        path: dist/
+
+  publish-pypi:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/EcoSimpy/
+    permissions:
+      id-token: write
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: dist
+        path: dist/
+    - uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-testpypi:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/EcoSimpy/
+    permissions:
+      id-token: write
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: dist
+        path: dist/
+    - uses: pypa/gh-action-pypi-publish@release/v1
+      with:
+        repository-url: https://test.pypi.org/legacy/
+        skip-existing: true

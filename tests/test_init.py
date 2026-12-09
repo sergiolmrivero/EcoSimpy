@@ -44,8 +44,12 @@ def test_metadata():
     assert "Sergio Rivero" in EcoSimpy.__copyright__
 
 
-def test_version_matches_pyproject():
+def test_pyproject_reads_version_from_package():
+    # __version__ is the single source of the version: pyproject.toml declares
+    # it dynamic and setuptools reads it from EcoSimpy.__version__
     pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
     with open(pyproject, "rb") as f:
-        version = tomllib.load(f)["project"]["version"]
-    assert EcoSimpy.__version__ == version
+        config = tomllib.load(f)
+    assert "version" in config["project"]["dynamic"]
+    assert config["tool"]["setuptools"]["dynamic"]["version"] == {"attr": "EcoSimpy.__version__"}
+    assert EcoSimpy.__version__

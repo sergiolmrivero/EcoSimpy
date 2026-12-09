@@ -2,6 +2,9 @@
 
 > ABM engine for economic simulation in Python
 
+**English** | [Português](https://github.com/sergiolmrivero/EcoSimpy/blob/main/README.pt-BR.md)
+
+[![PyPI](https://img.shields.io/pypi/v/EcoSimpy)](https://pypi.org/project/EcoSimpy/)
 ![Python](https://img.shields.io/badge/python-%3E%3D3.13-blue)
 ![License](https://img.shields.io/badge/license-GPL--3.0-green)
 ![Status](https://img.shields.io/badge/status-alpha-orange)
@@ -21,7 +24,7 @@ writes the observed variables to **parquet** files.
 - [Execution flow](#execution-flow)
 - [Modules](#modules)
 - [Tests](#tests)
-- [Publishing to PyPI](#publishing-to-pypi)
+- [Releasing](#releasing)
 - [License](#license)
 
 ---
@@ -135,20 +138,23 @@ pytest
 
 ---
 
+## Releasing
 
-## Publishing to PyPI
+Releases are published to PyPI by GitHub Actions ([`.github/workflows/publish.yml`](.github/workflows/publish.yml)) with Trusted Publishing, so no API token is stored anywhere.
 
-1. In `pyproject.toml`, update `project.version` (for example `0.1.1`).
-2. In PyPI, configure **Trusted Publisher** for this repository/workflow:
-   - **Owner:** `sergiolmrivero`
-   - **Repository:** `EcoSimpy`
-   - **Workflow:** `publish-pypi.yml`
-   - **Environment name:** `pypi`
-3. Create a GitHub Release with tag `vX.Y.Z` matching `project.version`.
+1. Raise `__version__` in `src/EcoSimpy/__init__.py` (the only place the version is set; `pyproject.toml` reads it from there).
+2. Commit and push to `main`.
+3. Run `utils/release.sh`: it checks the tree and pushes the tag `vX.Y.Z`.
+4. The workflow runs the tests, checks that the tag matches `__version__`, builds the sdist and wheel and uploads them to PyPI.
 
-When the release is published, `.github/workflows/publish-pypi.yml` builds the package, validates `dist/*` with `twine check`, and publishes to `pypi.org` using OIDC (no API token required).
+Running the workflow by hand (Actions → Publish → Run workflow) publishes to TestPyPI instead.
 
-You can also trigger it manually in **Actions → Publish Python package to PyPI**.
+One-time setup:
+
+- On PyPI, project EcoSimpy → *Manage* → *Publishing* → add a GitHub trusted publisher: owner `sergiolmrivero`, repository `EcoSimpy`, workflow `publish.yml`, environment `pypi`. Do the same on TestPyPI with environment `testpypi`.
+- On GitHub, *Settings* → *Environments*: create `pypi` and `testpypi` (optionally with required reviewers for `pypi`).
+
+`utils/upload_new_version.sh` remains as a manual fallback that uploads with an API token.
 
 ---
 
