@@ -59,8 +59,13 @@ class Observer(object):
         self.path_to_results = path_to_results
         self.flush_rows = int(flush_rows or self.DEFAULT_FLUSH_ROWS)
 
-        self.keys_columns = ['simulation', 'observer', 'scenario', 'run', 'step',
-                             'time', self.entity_name_key]
+        # the schedules of the event-driven simulation (EventSchedule) also
+        # give the simulation time (now) of the observation: column sim_time
+        self.has_sim_time = getattr(self.schedule, 'has_sim_time', False) is True
+        self.keys_columns = ['simulation', 'observer', 'scenario', 'run', 'step']
+        if self.has_sim_time:
+            self.keys_columns.append('sim_time')
+        self.keys_columns += ['time', self.entity_name_key]
         if entity_kind == 'agent':
             self.keys_columns.append('agent_role')
         self.columns = self.keys_columns + self.agent_vars
@@ -100,6 +105,8 @@ class Observer(object):
         buffer['scenario'].append(self.schedule.scenario_name)
         buffer['run'].append(self.schedule.run_nr)
         buffer['step'].append(self.step)
+        if self.has_sim_time:
+            buffer['sim_time'].append(float(self.schedule.now))
         buffer['time'].append(self.observation_time())
         buffer[self.entity_name_key].append(entity.name)
         if self.entity_kind == 'agent':
@@ -121,7 +128,7 @@ class Observer(object):
 
     def _column_array(self, column, values):
         """ Builds the arrow array of one column of the buffer """
-        if column in self.keys_columns and column not in ('run', 'step'):
+        if column in self.keys_columns and column not in ('run', 'step', 'sim_time'):
             return pa.array(values, type=pa.string())
         array = pa.array(values, from_pandas=True)
         if pa.types.is_null(array.type) or pa.types.is_integer(array.type) \
@@ -160,6 +167,28 @@ class Observer(object):
         self.writer.write_table(table)
         self.buffer = {column: [] for column in self.columns}
         self.buffered_rows = 0
+
+    def append_file(self, filename):
+        """ Appends the rows of a parquet file of an observer of the same
+        model (e.g. of a run executed in another process) to this observer's
+        file, after the rows already observed. Returns the number of rows """
+        self.flush()
+        if self.closed:
+            raise RuntimeError(f"Observer {self.name} is closed; its file is {self.filename}")
+        table = pq.read_table(filename)
+        if self.writer is None:
+            self.schema = table.schema
+            self.writer = pq.ParquetWriter(self.filename, self.schema,
+                                           compression=self.COMPRESSION)
+        elif table.schema != self.schema:
+            try:
+                table = table.cast(self.schema)
+            except (pa.ArrowInvalid, pa.ArrowNotImplementedError, pa.ArrowTypeError) as error:
+                raise TypeError(f"Observer {self.name}: the file {filename} has other "
+                                f"types ({error}) (observer.py)") from error
+        self.writer.write_table(table)
+        self.obs_no += table.num_rows
+        return table.num_rows
 
     def close(self):
         """ Writes the remaining rows and closes the parquet file.

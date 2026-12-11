@@ -91,6 +91,13 @@ sim = Simulation("path/to/app")     # reads config, model and scenarios
 sim.execute_simulation()            # initialize_simulation() + run_simulation()
 ```
 
+With `reset_each_run` true, the runs can be executed in processes:
+`sim.execute_simulation(parallel_runs=4)` (or `"parallel_runs": 4` in
+`simulation_parameters`) gives the same observation files as the serial
+execution with the same seed. The script must protect its code with
+`if __name__ == "__main__":`. See
+[Parallel runs](docs/api.md#parallel-runs).
+
 ---
 
 ## Execution flow
@@ -131,9 +138,9 @@ The complete API (classes, methods, parameters and file formats) is in the
 | Module | Description |
 | ------ | ----------- |
 | **`simulation`** | `Simulation`: reads `config.json`, `model.json` and `scenarios.json`, creates all components, runs the scenarios and keeps the agents by name, by type and by role (`agents_of_type`, `agents_of_role`, `enter_simulation`, `exit_simulation`, `mixed_agents`, `mixed_spaces`, ...). |
-| **`schedule`** | `Schedule` (interface) and its implementations: `MixedSchedule` (agents and spaces in random order each step) and `EventSchedule` (collects `Event`s by `event_id`; execution not implemented yet). `ScheduleCreator` builds the schedule of `model.json`. |
+| **`schedule`** | `Schedule` (interface) and its implementations: `MixedSchedule` (agents and spaces in random order each step) and `EventSchedule` (discrete events in a priority queue; runs the `MixedSchedule` models unchanged through step ticks). `ScheduleCreator` builds the schedule of `model.json`. |
 | **`scenario`** | `Scenario`: parameters (`no_of_runs`, `no_of_steps`, `step_unit`, `step_interval`, `reset_each_run`, and any other) and variables of a scenario. Initializes the spaces variables (`spaces_init`, by space name or type) and the agents variables (`agents_init`, by agent type) and executes the runs. `ScenarioCreator` builds the scenarios of `scenarios.json`. |
-| **`agent`** | `Agent` (name, type, role, spaces, alive state, variables), `DiscreteEventAgent` (acts once per step and informs the observers of its type and role) and `EventAgent` (creates `Event`s for the actions of its spaces). `AgentPopulationCreator` creates the populations of `model.json`, grouped by `agent_type` and `agent_role`; `AgentCreator` creates a single agent. |
+| **`agent`** | `Agent` (name, type, role, spaces, alive state, variables), `DiscreteEventAgent` (acts once per step and informs the observers of its type and role) and `EventAgent` (acts through events it schedules: `on_start`, `schedule`, `schedule_at`). `AgentPopulationCreator` creates the populations of `model.json`, grouped by `agent_type` and `agent_role`; `AgentCreator` creates a single agent. |
 | **`space`** | `Space`: where agents interact (enter, exit, update, variables and observers). `SpaceCreator` builds the spaces of `model.json`. |
 | **`event`** | `Event`: a scheduled action (`time`, `priority`, `action`, `agent`, `args`, `kwargs`), ordered by time and priority, with a unique `event_id`; can be cancelled, deactivated and executed. |
 | **`entityVars`** | `EntityVar`: a variable definition, deterministic (`var_value`) or stochastic (`var_dist`). A distribution is described by name and parameters, e.g. `{"distribution": "lognormal", "parameters": {"mean": 1.6, "sigma": 0.05}}`, and drawn by `probDistributions` without evaluating code; the old format, an expression evaluated with numpy as `np` (e.g. `"np.random.uniform(0, 1)"`), is still accepted. `EntityVarsCreator` creates the variables of a scenario for each entity type. |

@@ -70,8 +70,12 @@ A aplicação fornece dois módulos Python:
    - `pre_scenario()` define os parâmetros e as variáveis do cenário e
      sorteia as variáveis dos espaços e dos agentes.
    - Em seguida o cenário faz `no_of_runs` execuções. Antes de cada execução,
-     as variáveis dos agentes são sorteadas de novo quando `reset_each_run` é
-     verdadeiro.
+     as variáveis dos agentes (e, com `reset_spaces_each_run`, as dos
+     espaços) são sorteadas de novo quando `reset_each_run` é verdadeiro.
+     Com uma semente, os geradores aleatórios são iniciados de novo no
+     começo de cada cenário e de cada execução (`Simulation.seed_run`).
+   - Com `run_simulation(parallel_runs=N)`, as execuções rodam em `N`
+     processos (veja [Execuções em paralelo](#execuções-em-paralelo)).
    - Em cada execução o schedule faz `no_of_steps` passos (a partir de `0`,
      de `step_interval` em `step_interval`).
    - Em cada passo, cada agente chama `dev_step(passo)`, que executa `step()`
@@ -172,8 +176,8 @@ Formato novo:
 | ----- | ---- | --------- |
 | `simulation_name` | str | Nome da simulação. Aparece nos nomes dos arquivos de observação e na coluna `simulation`. |
 | `model_name` | str | Nome do modelo (`Simulation.model_name`). |
-| `simulation_parameters` | dict | Guardados em `Simulation.json_model_defs`; o motor não os usa. No formato antigo é uma lista de `{"parameter_name", "parameter_value"}`. |
-| `schedule` | dict | `{schedule_name: {"schedule_type": ...}}`. `schedule_type` é `MixedSchedule` ou `EventSchedule` (experimental). Se houver vários, vale o último. |
+| `simulation_parameters` | dict | Guardados em `Simulation.json_model_defs`. O motor usa só `seed` (int, opcional; veja `Simulation.seed`) e `parallel_runs` (int, opcional; veja `run_simulation`). No formato antigo é uma lista de `{"parameter_name", "parameter_value"}`. |
+| `schedule` | dict | `{schedule_name: {"schedule_type": ...}}`. `schedule_type` é `MixedSchedule` ou `EventSchedule`. As outras chaves são parâmetros do schedule (p. ex. `ticks`, `tie_break` do `EventSchedule`). Se houver vários, vale o último. |
 | `spaces` | dict | `{space_name: definição}`. |
 | `spaces.*.space_type` | str | Classe de `spaces.py`. O padrão é o nome do espaço. |
 | `spaces.*.has_observer` | bool | Cria um observador para o espaço (padrão `false`). |
@@ -228,7 +232,7 @@ Formato novo:
 | Chave | Descrição |
 | ----- | --------- |
 | `scenario_type` | Classe do cenário. Só existe `"Scenario"` (o padrão). |
-| `scenario_parameters` | Cada parâmetro vira um atributo do `Scenario`. O motor lê `no_of_runs` (padrão `1`), `no_of_steps` (`10`), `step_unit` (`"step"`, a única unidade aceita), `step_interval` (`1`) e `reset_each_run` (`false`). Qualquer outro parâmetro também é definido. |
+| `scenario_parameters` | Cada parâmetro vira um atributo do `Scenario`. O motor lê `no_of_runs` (padrão `1`), `no_of_steps` (`10`), `step_unit` (`"step"`; com o `EventSchedule`, também `"time"`, tempo contínuo), `step_interval` (`1`), `reset_each_run` (`false`) e `reset_spaces_each_run` (`false`: com `reset_each_run`, sorteia também as variáveis dos espaços a cada execução). Qualquer outro parâmetro também é definido. |
 | `scenario_variables` | `{grupo: {var_name: definição}}`. Cada variável vira um atributo do `Scenario`; o nome do grupo (p. ex. `"Scenario"`) não é usado. |
 | `spaces_init` | `{nome ou tipo do espaço: {var_name: definição}}`. A entrada pelo nome do espaço tem precedência sobre a entrada pelo tipo. |
 | `agents_init` | `{agent_type: {var_name: definição}}`. Todos os agentes do tipo recebem as variáveis. Uma variável estocástica é sorteada separadamente para cada agente. |
@@ -268,7 +272,7 @@ Um `var_dist` tem uma de duas formas:
   expressões em descrições.
 
 As duas formas sorteiam com o gerador global do numpy (`np.random`), então
-`np.random.seed(...)` torna as variáveis reproduzíveis. Com a mesma semente,
+`np.random.seed(...)` (ou uma `seed` da simulação) torna as variáveis reproduzíveis. Com a mesma semente,
 as duas formas dão os mesmos valores.
 
 ---
@@ -344,6 +348,7 @@ arquivo comprimido com zstd e gravado em blocos de
 | `scenario` | string | Nome do cenário. |
 | `run` | int64 | Número da execução, a partir de `0`. |
 | `step` | int64 | Passo. |
+| `sim_time` | float64 | Tempo de simulação (`EventSchedule.now`) da observação. Só com o `EventSchedule`. |
 | `time` | string | Hora real da observação (ISO, minutos). |
 | `agent_name` / `space_name` | string | Entidade observada. |
 | `agent_role` | string | Só nos observadores de agentes. |
@@ -387,7 +392,7 @@ ou `from EcoSimpy.modelFormat import normalize_agents`.
 
 ### simulation
 
-#### `class Simulation(app_dir, config_file="config.json", model_file="model.json", scenarios_file="scenarios.json", clean_run=True)`
+#### `class Simulation(app_dir, config_file="config.json", model_file="model.json", scenarios_file="scenarios.json", clean_run=True, seed=None)`
 
 Uma simulação em lote. Lê os arquivos da aplicação, cria e guarda todos os
 componentes e executa os cenários.
@@ -401,6 +406,7 @@ componentes e executa os cenários.
 | `model_file` | str | `"model.json"` | Nome do arquivo do modelo, em `paths.models`. |
 | `scenarios_file` | str | `"scenarios.json"` | Nome do arquivo de cenários, em `paths.scenarios`. |
 | `clean_run` | bool | `True` | Apaga os arquivos `.csv` e `.parquet` de `paths.runs` antes de executar. |
+| `seed` | int | `None` | Semente aleatória. Quando `None`, usa a `seed` de `simulation_parameters` (model.json), se houver. |
 
 **Exceções:** `FileNotFoundError` se um arquivo não existe;
 `json.JSONDecodeError` se um arquivo não é JSON válido; `KeyError` se falta
@@ -414,7 +420,8 @@ um caminho no `config.json`.
 | `json_model_defs`, `json_scenarios_defs` | Modelo e cenários, normalizados para o formato de dicionários. |
 | `path_to_app`, `path_to_simulation`, `path_to_scenarios`, `path_to_runs` | Caminhos do `config.json` (`path_to_simulation` é `paths.models`). |
 | `model_file`, `scenarios_file` | Caminhos completos dos arquivos do modelo e dos cenários. |
-| `seed`, `random` | A semente `time.time()` e o `random.Random` iniciado com ela. Servem para embaralhar agentes e espaços em `mixed_agents` e `mixed_spaces`. As variáveis são sorteadas com `np.random`, que não é iniciado por esta semente. |
+| `seed`, `random`, `seeded` | A semente e o `random.Random` iniciado com ela, usados para embaralhar agentes e espaços em `mixed_agents` e `mixed_spaces`. Com uma semente (argumento ou `simulation_parameters`), `random` e `np.random` também são iniciados, e a mesma semente dá a mesma simulação (`seeded` é `True`); eles são iniciados de novo no começo de cada cenário e execução (`seed_run`). Sem ela, a semente é `time.time()` e os geradores globais não são tocados. `set_seed(seed)` a altera. |
+| `init_args` | `app_dir`, `config_file`, `model_file` e `scenarios_file` dados ao construtor (usados para criar a simulação de novo nos processos das execuções em paralelo). |
 | `active_scenario` | `Scenario` em execução (`None` até `create_scenarios`). |
 
 **Atributos definidos por `initialize_simulation`**
@@ -439,11 +446,48 @@ um caminho no `config.json`.
 
 | Método | Descrição |
 | ------ | --------- |
-| `execute_simulation()` | `initialize_simulation()` seguido de `run_simulation()`. |
+| `execute_simulation(parallel_runs=None)` | `initialize_simulation()` seguido de `run_simulation(parallel_runs)`. |
 | `initialize_simulation()` | Cria as definições dos observadores, o schedule, os cenários, os espaços, os agentes e os observadores. Lança `ValueError` se o modelo ou os cenários não foram carregados, ou se não há cenário. Lança `ModuleNotFoundError` se falta `agents.py` ou `spaces.py`, e `AttributeError` se um `agent_type` ou `space_type` não é classe deles. |
-| `run_simulation()` | `pre_simulation()`, depois `execute_scenario()` de cada cenário, depois `post_simulation()`. |
+| `run_simulation(parallel_runs=None)` | `pre_simulation()`, depois `execute_scenario()` de cada cenário, depois `post_simulation()`. `parallel_runs` (padrão: `simulation_parameters.parallel_runs`, senão `1`): com `N > 1`, as execuções rodam em `N` processos (veja [Execuções em paralelo](#execuções-em-paralelo)). Levanta `ValueError` se não for um int positivo. |
+| `seed_run(scenario_name, run_nr=None)` | Com semente, inicia `random`, `np.random` e o `random` da simulação com uma semente derivada da semente, do cenário e da execução (`run_nr=None`: o começo do cenário) e a devolve; sem semente, não faz nada e devolve `None`. Chamado pelo `Scenario` no começo de cada cenário e execução, para que uma execução sorteie os mesmos números qualquer que seja a execução anterior (e em qualquer processo). |
+| `runs_are_independent(scenario)` | Estático. `True` se as execuções do cenário podem rodar em outros processos: `reset_each_run` é verdadeiro ou há uma só execução. |
 | `pre_simulation()` | Gancho executado antes do primeiro cenário. Não faz nada; sobrescreva-o numa subclasse. |
 | `post_simulation()` | Fecha todos os observadores e imprime o arquivo que cada um gravou. Uma subclasse que o sobrescreva deve chamar `super().post_simulation()`. |
+
+##### Execuções em paralelo
+
+`run_simulation(parallel_runs=N)` com `N > 1` executa as execuções em `N`
+processos (`concurrent.futures.ProcessPoolExecutor`, método de início
+`"spawn"`). Cada tarefa é uma execução `(cenário, run_nr)`: o processo cria
+a sua própria `Simulation` (mesmos arquivos, `clean_run=False`, mesma
+semente), chama `initialize_simulation()`, `pre_simulation()`, o
+`pre_scenario()` do cenário, `execute_run(run_nr)`, `post_scenario()` e
+`post_simulation()`; os seus observadores gravam num diretório temporário
+em `runs/`. O processo principal então acrescenta os arquivos, na ordem dos
+cenários e das execuções, aos seus próprios observadores
+(`Observer.append_file`), de modo que cada observador grava um arquivo, com
+o mesmo nome e as mesmas linhas de uma execução serial com a mesma semente
+(exceto a coluna de relógio `time`). O diretório temporário é apagado no
+final, também em caso de erro.
+
+- Execuções que dependem umas das outras (`reset_each_run` falso e mais de
+  uma execução) rodam em série, no processo principal, com uma mensagem.
+- Sem semente, uma semente é sorteada e impressa, para que a simulação
+  possa ser repetida.
+- Um erro numa execução é levantado no processo principal, com uma nota que
+  diz o cenário e a execução; as execuções não iniciadas são canceladas.
+- As mensagens e barras de progresso dos processos são descartadas.
+- **O script que roda a simulação deve proteger o seu código com
+  `if __name__ == "__main__":`**: cada processo o importa de novo ("spawn").
+- Cada execução começa do estado de uma simulação nova. Numa execução
+  serial, o que não é variável do cenário (atributos definidos no
+  `__init__`, históricos, as variáveis dos espaços sem
+  `reset_spaces_each_run`, o estado das variáveis do cenário) passa de uma
+  execução para a seguinte; as execuções em paralelo não o veem, e um
+  modelo assim dá outros resultados (estatisticamente equivalentes). Para
+  ter os mesmos resultados, reinicie esse estado no `pre_run` ou guarde-o
+  em variáveis.
+- `pre_simulation` e `post_simulation` também rodam em cada processo.
 
 ##### Agentes
 
@@ -458,6 +502,9 @@ um caminho no `config.json`.
 | `mixed_agents()` | gerador | Os agentes em ordem aleatória (`self.random`). Um agente retirado durante a iteração é pulado. |
 | `enter_simulation(agent_name, agent)` | | Inclui o agente em `agents`, `agents_by_type` e `agents_by_role`. Chamado por `Agent.__init__`. |
 | `exit_simulation(agent_name)` | | Retira o agente dos três dicionários; imprime uma mensagem se ele não está lá. |
+| `agent_rng(agent_name, scenario_name="", run_nr="")` | `numpy.random.Generator` | Um gerador derivado da semente (`seed_sequence`), do nome do agente, do cenário e da execução: os mesmos argumentos dão a mesma sequência. Usado por `Agent.rng`. |
+
+`enter_simulation`, `exit_simulation` (e `enter_model`, `exit_model`) são adiados para o fim do lote quando chamados na fase de decisão de um lote de duas fases (veja `EventSchedule`).
 | `enter_model(agent_name, agent)` / `exit_model(agent_name)` | | Apelidos de `enter_simulation` / `exit_simulation`. |
 
 ##### Espaços
@@ -506,7 +553,7 @@ Executa uma execução de um cenário. Na classe base lança
 | Parâmetro | Descrição |
 | --------- | --------- |
 | `scenario_name` | Nome do cenário em execução. |
-| `step_unit` | Deve ser `"step"`. Qualquer outro valor lança `Exception`. |
+| `step_unit` | `"step"` (o `EventSchedule` também aceita `"time"`). Qualquer outro valor lança `Exception`. |
 | `step_interval` | Incremento entre os passos. |
 | `no_of_steps` | Os passos são `range(0, no_of_steps, step_interval)`. |
 | `run_nr` | Número da execução. |
@@ -522,18 +569,137 @@ simulação durante um passo.
 
 - `get_step()`: devolve o passo atual.
 
-#### `class EventSchedule(name, model)`
+#### `class EventSchedule(name, model, ticks=True, tie_break="fifo", sampling=True, execution="serial", max_workers=None, min_parallel_batch=None, check_parallel=False, check_mode="writes")`
 
-Reúne `Event`s em `events` (`{event_id: Event}`) por meio de
-`collect_event(an_event)`. Seu `execute` ainda não foi implementado e não
-faz nada.
+Um simulador de eventos discretos. Os eventos pendentes ficam numa fila de
+prioridade e são executados na ordem de `time`, depois `priority` (menor
+primeiro), depois a ordem de agendamento (`tie_break="fifo"`) ou uma ordem
+aleatória sorteada com `Simulation.random` (`tie_break="random"`). `events`
+é o dict `{event_id: Event}` dos eventos pendentes.
+
+`execute(...)` executa os eventos com `time < no_of_steps`; os que sobram no
+fim são descartados, e `now` volta a 0. Eventos agendados antes do
+`execute` (entre execuções) são executados nela. Um evento cujo `agent` está
+morto (`alive` falso) é ignorado.
+
+**Passos e tempo.** Os passos (ticks) de uma execução ficam nos tempos
+`k * step_interval < no_of_steps`, `k = 0, 1, ...`. Com `step_unit: "step"`
+(`step_interval` deve ser um número inteiro) o passo do tick `k` é o seu
+tempo, como no `MixedSchedule`. Com `step_unit: "time"` (tempo contínuo;
+`step_interval` pode ser fracionário, p. ex. `0.25`) o passo é o índice `k`.
+Os eventos podem ter qualquer tempo; `now` é o tempo atual e `step` o passo
+do último tick até ele.
+
+**Início de uma execução.** Depois de agendar os ticks e a amostragem, o
+schedule chama `on_start(now)` de todo agente que o tem (`EventAgent`), na
+ordem de `Simulation.agents`.
+
+**Ticks** (`ticks`, padrão `true`). Em cada passo o schedule chama
+`dev_step(step)` de todos os agentes (ordem aleatória, prioridade 0) e
+depois `dev_update(step)` de todos os espaços (ordem aleatória, prioridade
+100), como o `MixedSchedule`: um modelo feito para o `MixedSchedule` dá os
+mesmos resultados (com a mesma semente). Eventos do usuário no tempo de um
+passo rodam, pela prioridade, antes dos agentes (`< 0`), junto com eles
+(`0`, na ordem de agendamento), entre agentes e espaços (`1`–`99`) ou depois
+dos espaços (`> 100`).
+
+**Amostragem** (`sampling`, padrão `true`). Em cada passo, depois de todos
+os outros eventos daquele tempo, o schedule observa as entidades que os
+ticks não observam: com ticks, os agentes com `sampled_observation`
+verdadeiro (`EventAgent`); sem ticks, todos os agentes e espaços. Os
+observadores de uma simulação com `EventSchedule` têm a coluna `sim_time`.
+
+**Execução** (`execution`). `"serial"` (padrão) executa um evento de cada
+vez. `"two_phase"` executa os *lotes* em duas fases. Um lote é o tick dos
+agentes, ou um grupo de eventos com `parallel` verdadeiro no mesmo tempo e
+prioridade. Primeiro cada item do lote decide, na ordem do lote (o tick dos
+agentes chama `_dev_decide`, isto é, `step()` / `decide(now)`; um lote de
+eventos executa as ações). Enquanto isso, os eventos agendados vão para um
+buffer e as mudanças estruturais (`enter_simulation`, `exit_simulation`,
+`set_dead`, `Space.enter`, `Space.exit`) são adiadas. Depois os eventos do
+buffer são agendados (na ordem do lote), os commits rodam (`_dev_commit`:
+`commit(now)` e a observação; num lote de eventos, `commit(now)` de cada
+agente, uma vez) e as mudanças adiadas são aplicadas (na ordem do lote e,
+dentro de um item, na ordem em que foram feitas). Um agente cuja classe sobrescreve `dev_step` roda o `dev_step`
+inteiro na fase de decisão.
+
+O contrato de um item do lote: na fase de decisão ele só *lê* o estado
+compartilhado (espaços, outros agentes) e só *escreve* o próprio estado (e
+sorteia com `agent.rng`). Um modelo que o segue dá os mesmos resultados em
+qualquer ordem do lote, que é a condição para a execução paralela. Em
+`"two_phase"` (e `"threads"`), um agente que morre no seu passo ainda age até
+o fim do lote.
+
+`"threads"` é o `"two_phase"` com a fase de decisão num pool de threads
+(`concurrent.futures.ThreadPoolExecutor`, criado no início de cada execução e
+fechado no fim, inclusive depois de um erro). Os itens de um lote são
+divididos em `max_workers` blocos contíguos (padrão: o número de CPUs), uma
+tarefa por bloco; um lote menor que `min_parallel_batch` (padrão 64) é
+decidido na thread principal. Os eventos do buffer e as mudanças adiadas
+ficam por item e são mesclados na ordem do lote, então o resultado não
+depende da ordem em que as threads terminam: um modelo que segue o contrato
+dá os mesmos resultados que com `"two_phase"` e `"serial"`. Os commits, a
+observação, os ticks dos espaços e a amostragem rodam na thread principal; o
+mesmo vale para os agentes cuja classe sobrescreve `dev_step` (eles observam
+nele). Um erro numa thread é lançado na thread principal, com uma nota que
+dá o nome do agente (o primeiro erro na ordem do lote). Na primeira execução
+o schedule informa se o GIL está ativo (`gil_enabled()`): com o GIL, as
+decisões em Python não rodam ao mesmo tempo, e as threads só compensam quando
+o `step()` libera o GIL (E/S, algumas extensões em C); com um interpretador
+free-threaded (`python3.13t` ou posterior) elas rodam em vários núcleos.
+
+`check_parallel` (depuração, com `"two_phase"` ou `"threads"`) verifica o
+contrato de duas fases dos lotes. `true` verifica todos os lotes; um inteiro
+`N`, os `N` primeiros lotes de cada execução. Quando um lote viola o
+contrato, emite um `ParallelOrderWarning` e registra `(now, step, achados)` em
+`order_dependent`. Um lote verificado é decidido na thread principal, na
+ordem do lote (também com `"threads"`), para que a verificação seja
+determinística e um modelo que viola o contrato não tenha corrida nele. Há
+dois modos (`check_mode`):
+
+- `"writes"` (padrão; barato, não copia nem reexecuta nada). Durante a fase
+  de decisão, registra: as atribuições feitas pelo agente de um item em
+  *outro* agente, num espaço ou na simulação, com o autor
+  (`"CG_3 wrote HH_12.unemployed"`; o `__setattr__` das classes deles é
+  embrulhado enquanto o lote é decidido); os atributos dos espaços e da
+  simulação que são redefinidos ou cujos contêineres (list, dict, set) mudam
+  no lugar (`"Market.orders changed in place"`); e os sorteios nos geradores
+  compartilhados `random`, `np.random` e `Simulation.random`. Não vê uma
+  mudança dentro de um contêiner de outro agente (p. ex.
+  `bank.loans.append(...)`) nem dentro de um array numpy.
+- `"replay"` decide o lote de novo, na ordem inversa, a partir de uma cópia
+  do estado anterior (o `__dict__` dos agentes do lote e dos espaços, com um
+  único `copy.deepcopy`, e os geradores), compara os dois resultados e segue
+  com o estado da ordem do lote. Acha qualquer dependência de ordem desse
+  estado, mas copia o estado quatro vezes por lote e, depois dele, os agentes
+  e espaços ficam com cópias dos objetos que referenciavam: use-o só em
+  modelos pequenos cujo estado fica nos agentes e espaços.
+
+| Membro | Descrição |
+| ------ | --------- |
+| `schedule_event(an_event)`, `collect_event(an_event)` | Põe um evento na fila. `ValueError` se o tempo dele é anterior a `now`. |
+| `schedule_at(time, action, *args, priority=0, agent=None, parallel=False, tag=None, **kwargs)` | Cria e agenda um `Event`. Devolve o evento. |
+| `schedule_in(delay, action, ...)` | O mesmo, em `now + delay`. |
+| `cancel(an_event)`, `cancel_agent_events(agent)` | Cancela um evento, ou os eventos pendentes de um agente (devolve quantos). |
+| `pending(agent=None, tag=None)`, `peek_time()` | Eventos pendentes na ordem de execução (só os de `agent` / com `tag`, quando informados); tempo do próximo (`None` se não há). |
+| `run_until(end_time)`, `clear()` | Executa os eventos anteriores a `end_time`; descarta os eventos pendentes. |
+| `now`, `step`, `get_step()`, `run_nr`, `scenario_name`, `current_event`, `running` | Tempo atual, passo (tick) atual, execução, cenário, evento em execução e se uma execução está em andamento. |
+| `ticks`, `sampling`, `tie_break`, `execution` | Os parâmetros. |
+| `run_batch(decisions, commits=())`, `defer(action, *args)`, `deciding` | Executa um lote em duas fases (listas de chamáveis; as decisões no pool com `"threads"`); adia `action(*args)` para o fim do lote; `True` na fase de decisão. Na fase de decisão, `cancel` marca o evento na hora e o retira de `events` no fim do lote. |
+| `max_workers`, `min_parallel_batch`, `check_parallel`, `check_mode`, `order_dependent` | Os parâmetros paralelos; os lotes que o `check_parallel` achou dependentes da ordem. `current_event` é o evento executado pela thread que chama. |
+
+#### `class ParallelOrderWarning(RuntimeWarning)`, `gil_enabled()`
+
+O aviso do `check_parallel`; `gil_enabled()` é `True` quando o GIL do
+interpretador está ativo.
 
 #### `class ScheduleCreator(model, schedule_def)`
 
 Cria o schedule a partir da definição `schedule` do `model.json` (em
 qualquer formato). `schedule_type` deve ser o nome de uma classe deste
-módulo (`MixedSchedule` ou `EventSchedule`). Um nome desconhecido imprime uma
-mensagem e lança `AttributeError`. O schedule fica em `provided_schedule`. Se houver vários, vale o
+módulo (`MixedSchedule` ou `EventSchedule`); as outras chaves da definição
+são passadas à classe como argumentos nomeados. Um nome desconhecido imprime
+uma mensagem e lança `AttributeError`. O schedule fica em `provided_schedule`. Se houver vários, vale o
 último.
 
 ---
@@ -556,7 +722,7 @@ atributo do objeto, p. ex. `scenario.no_of_runs` ou `scenario.omega`.
 | `spaces_init` | `spaces_init`. |
 
 Parâmetros padrão: `no_of_runs=1`, `no_of_steps=10`, `step_unit="step"`,
-`step_interval=1`, `reset_each_run=False`.
+`step_interval=1`, `reset_each_run=False`, `reset_spaces_each_run=False`.
 
 Outros atributos: `scenario_vars` (`{var_name: EntityVar}`),
 `agents_vars_generator` e `spaces_vars_generator` (`EntityVarsCreator`),
@@ -567,9 +733,10 @@ executado).
 
 | Método | Descrição |
 | ------ | --------- |
-| `execute_scenario()` | `pre_scenario()`; para cada execução, `pre_run()` se `reset_each_run`, depois `run(run_nr)`; por fim `post_scenario()`. |
-| `pre_scenario()` | Define de novo os parâmetros e as variáveis, pega o schedule da simulação e sorteia as variáveis dos espaços e dos agentes. |
-| `pre_run()` | Sorteia de novo as variáveis dos agentes. As variáveis dos espaços e do cenário não são reiniciadas. |
+| `execute_scenario()` | `pre_scenario()`; `execute_run(run_nr)` para cada execução; por fim `post_scenario()`. |
+| `execute_run(run_nr)` | Uma execução: inicia os geradores para a execução (`Simulation.seed_run`), chama `pre_run()` se `reset_each_run`, depois `run(run_nr)`. |
+| `pre_scenario()` | Inicia os geradores para o cenário (`Simulation.seed_run`), define de novo os parâmetros e as variáveis, pega o schedule da simulação e sorteia as variáveis dos espaços e dos agentes. |
+| `pre_run()` | Sorteia de novo as variáveis dos agentes (e, antes, as dos espaços, se `reset_spaces_each_run`: a ordem do `pre_scenario`). As variáveis do cenário não são reiniciadas. |
 | `run(run_nr)` | Faz uma execução: `schedule.execute(name, step_unit, step_interval, no_of_steps, run_nr)`. |
 | `run_threaded(run_nr)` | Como `run`, mas num pool de threads, esperando a execução terminar. |
 | `post_scenario()` | Gancho executado depois da última execução. Não faz nada. |
@@ -633,7 +800,8 @@ Classe base dos agentes. Ao ser criado, o agente entra na simulação
 | `create_var(a_var_name, a_var_value)` | | Define um atributo. |
 | `set_active_scenario(a_scenario)` | | Define `active_scenario`. |
 | `set_alive()` | | `alive = True`. |
-| `set_dead()` | | `alive = False` e retira o agente da simulação. O agente continua nos seus espaços; chame `space.exit(name)` para retirá-lo de lá. |
+| `set_dead()` | | `alive = False` e retira o agente da simulação. O agente continua nos seus espaços; chame `space.exit(name)` para retirá-lo de lá. Na fase de decisão de um lote de duas fases, acontece no fim do lote. |
+| `rng` | `numpy.random.Generator` | Gerador aleatório do agente. A sequência depende só da semente, do nome do agente, do cenário e da execução, não da ordem de execução; uma nova sequência começa a cada execução. Use-o (e não `random`, `np.random` ou `simulation.random`) na fase de decisão de um lote de duas fases. |
 | `is_alive()` | bool | `alive`. |
 | `executionLoop()` | | Chama `step()` enquanto o agente está vivo. |
 
@@ -644,17 +812,50 @@ subclasse e sobrescreva `step()`.
 
 | Método | Descrição |
 | ------ | --------- |
-| `dev_step(this_step)` | Chamado pelo schedule: define `my_step` e, se o agente está vivo, chama `step()` e `inform_observers()`. |
+| `dev_step(this_step)` | Chamado pelo schedule: define `my_step` e, se o agente está vivo, chama `step()` e `inform_observers()`. É `_dev_decide(this_step)` (o passo) seguido de `_dev_commit(this_step)` (a observação), que a execução em duas fases chama separadamente. |
 | `step()` | O comportamento do agente. Sobrescreva-o. |
 | `get_my_step()` | Passo atual (`my_step`). |
 | `inform_observers()` | Registra o agente nos observadores do seu tipo e papel. |
 
 #### `class EventAgent(simulation, scenario, agent_number, agent_def)`
 
-Agente experimental para o `EventSchedule`. `step(this_step)` cria um `Event`
-ativo para cada item de `space.actions` dos seus espaços e o entrega a
-`space.schedule.collect_event`. Os dois atributos precisam ser fornecidos
-pelo espaço.
+Um agente da simulação orientada a eventos, subclasse de `DiscreteEventAgent`.
+Ele age por meio de eventos: `on_start(now)` agenda os primeiros no início de
+cada execução, e cada ação pode agendar as seguintes. `step()` (sem
+argumentos) é opcional: roda em cada passo com os ticks do `EventSchedule`,
+ou com o `MixedSchedule`.
+
+Com um `EventSchedule` que amostra (o padrão), o agente é observado pela
+amostragem, uma vez por passo, depois de todos os eventos daquele tempo;
+caso contrário é observado no `dev_step`, como um `DiscreteEventAgent`.
+
+| Membro | Descrição |
+| ------ | --------- |
+| `on_start(now)` | Chamado pelo `EventSchedule` no início de cada execução. Aqui não faz nada; sobrescreva-o. Um `EventAgent` criado durante uma execução precisa que quem o cria o chame. |
+| `schedule(delay, action, *args, priority=0, parallel=False, tag=None, **kwargs)` | Agenda `action` em `now + delay` para este agente. `action` é um método do agente (ou o nome dele, p. ex. `"arrive"`), chamado com `args` e `kwargs`, ou uma função, chamada com `(agent, *args, **kwargs)`. `tag` é, por padrão, o nome da ação. Devolve o `Event`. |
+| `schedule_at(time, action, ...)` | O mesmo, em `time`. |
+| `pending_events()`, `cancel_events()` | Eventos pendentes do agente; cancela-os (devolve quantos). |
+| `set_dead()` | Cancela os eventos pendentes e depois sai da simulação (no fim do lote, numa decisão de duas fases). |
+| `decide(now)`, `commit(now)` | As duas fases do passo. `decide` (padrão: chama `step()`) lê o estado compartilhado e escreve o do próprio agente; `commit` (padrão: nada) aplica os efeitos no estado compartilhado, depois de todos os agentes do lote decidirem. Na execução serial, `commit` vem logo depois do `decide` do mesmo agente. |
+| `now`, `event_schedule` | Tempo atual e o schedule da simulação. |
+| `collect_space_actions(now=None)` | Agenda, em `now`, um evento para cada item de `space.actions` (`{nome: função(agente)}`) dos espaços do agente. Devolve os eventos. |
+| `sampled_observation` | Atributo de classe, `True`: observado pela amostragem do `EventSchedule`. |
+
+```python
+from EcoSimpy import EventAgent
+
+
+class Source(EventAgent):
+    """ Chegadas de Poisson """
+
+    def on_start(self, now):
+        self.arrivals = 0
+        self.schedule(self.simulation.random.expovariate(self.rate), "arrive")
+
+    def arrive(self):
+        self.arrivals += 1
+        self.schedule(self.simulation.random.expovariate(self.rate), "arrive")
+```
 
 #### `class AgentPopulationCreator(simulation, scenario, agents_def)`
 
@@ -708,9 +909,10 @@ por variável.
 | ------ | --------- |
 | `update()` | O comportamento do espaço em um passo. Aqui não faz nada; sobrescreva-o. |
 | `dev_update(this_step)` | Chamado pelo schedule depois que os agentes agem: define `my_step` e chama `update()` e `inform_observers()`. |
-| `enter(agent_name, agent)` | Inclui um agente (uma única vez). |
-| `exit(agent_name)` | Retira um agente, se estiver presente. |
+| `enter(agent_name, agent)` | Inclui um agente (uma única vez). Adiado para o fim do lote numa decisão de duas fases. |
+| `exit(agent_name)` | Retira um agente, se estiver presente. Adiado para o fim do lote numa decisão de duas fases. |
 | `inform_observers()` | Registra o espaço nos seus observadores. |
+| `actions` | Atributo de classe, `{}`: ações oferecidas aos agentes (`{nome: função(agente)}`), agendadas por `EventAgent.collect_space_actions`. |
 | `create_var(a_var_name, a_var_value)` | Define um atributo. |
 
 #### `class SpaceCreator(simulation, spaces_def)`
@@ -722,9 +924,9 @@ Cria `spaces` (`{space_name: Space}`) a partir dos `spaces` do `model.json`
 
 ### event
 
-#### `class Event(time, action, priority=0, agent=None, args=None, kwargs=None, cancelled=False, status="active", event_id=None)`
+#### `class Event(time, action, priority=0, agent=None, args=None, kwargs=None, cancelled=False, status="active", event_id=None, parallel=False, tag=None)`
 
-Uma ação agendada, para o `EventSchedule` (experimental). Os eventos são
+Uma ação agendada, para o `EventSchedule`. Os eventos são
 comparados por `(time, priority)`, então podem ser ordenados ou guardados num
 heap.
 
@@ -737,14 +939,16 @@ heap.
 | `args`, `kwargs` | tuple, dict | Outros argumentos de `action`. |
 | `cancelled` | bool | Um evento cancelado não é executado. |
 | `status` | str | `"active"` ou `"inactive"`; um evento inativo não é executado. |
-| `event_id` | int | Identificador único. É atribuído automaticamente quando omitido. |
+| `event_id` | int | Identificador único. É atribuído automaticamente quando omitido (também quando os eventos são criados por várias threads). |
+| `parallel` | bool | Pode rodar num lote paralelo (para a execução paralela; ignorado pela serial). |
+| `tag` | str | Rótulo livre, p. ex. o nome da ação. |
 
 **Exceções:** `TypeError` se nenhuma ação chamável é informada; `ValueError`
 para um `status` inválido.
 
 | Método | Descrição |
 | ------ | --------- |
-| `execute()` | Chama `action(agent, *args, **kwargs)` (sem `agent` se ele é `None`) e devolve o resultado. Devolve `None` sem executar se o evento está cancelado ou inativo. |
+| `execute()` | Chama `action(agent, *args, **kwargs)` (sem `agent` se ele é `None` ou se `action` é um método do próprio agente, p. ex. `agent.buy`) e devolve o resultado. Devolve `None` sem executar se o evento está cancelado ou inativo. |
 | `cancel()` | Marca o evento como cancelado. |
 | `set_status(status)` | Define `"active"` ou `"inactive"`. Lança `ValueError` para outro valor. |
 
@@ -884,6 +1088,7 @@ Atributos de classe: `ENTITY_KINDS`, `DEFAULT_FLUSH_ROWS`, `COMPRESSION`
 | ------ | ------- | --------- |
 | `observe(step, entity)` | | Registra uma linha da entidade no passo. |
 | `flush()` | | Grava no arquivo as linhas guardadas. Lança `RuntimeError` se o observador está fechado e `TypeError` se uma variável mudou de tipo entre blocos. |
+| `append_file(filename)` | int | Grava as linhas do buffer, depois acrescenta as linhas de um arquivo parquet de um observador do mesmo modelo (por exemplo, de uma execução feita em outro processo) e devolve o número delas. Levanta `RuntimeError` se o observador estiver fechado e `TypeError` se os tipos forem diferentes. |
 | `close()` | str \| None | Grava as linhas restantes e fecha o arquivo. Devolve o nome do arquivo, ou `None` se nada foi observado. Pode ser chamado de novo. |
 | `create_dataframe()` | DataFrame | Fecha o observador e lê o arquivo inteiro em `observations`. Para resultados grandes, use `pandas.read_parquet(observer.filename, columns=[...])`. |
 | `save_dataframe(df_name=None)` | str \| None | Mantido por compatibilidade: o mesmo que `close()`. |

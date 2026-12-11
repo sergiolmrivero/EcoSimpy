@@ -246,29 +246,87 @@ class TestDiscreteEventAgent:
 # ===========================================================================
 
 class TestEventAgent:
-    def test_init(self):
-        agent = EventAgent(_simulation(), None, 0, _agent_def())
-        assert agent.my_step == 0
-        assert agent.an_event is None
+    def _agent(self, spaces=(), sampling=True):
+        from EcoSimpy.schedule import EventSchedule
+        sim = _simulation(spaces)
+        sim.schedule = EventSchedule("E", sim, sampling=sampling)
+        sim.schedule.now = 0
+        agent = EventAgent(sim, None, 0, _agent_def(spaces=list(spaces)))
+        return agent, sim
 
-    def test_step_without_spaces(self):
-        agent = EventAgent(_simulation(), None, 0, _agent_def())
-        agent.step(4)
+    def test_init(self):
+        agent, _ = self._agent()
+        assert isinstance(agent, DiscreteEventAgent)
+        assert agent.my_step == 0
+        assert agent.sampled_observation is True
+
+    def test_step_takes_no_argument(self):
+        agent, _ = self._agent()
+        assert agent.step() is None
+
+    def test_dev_step_updates_step(self):
+        agent, _ = self._agent()
+        agent.dev_step(4)
         assert agent.my_step == 4
 
-    def test_step_with_actions_creates_events(self):
-        sim = _simulation(["Market"])
-        action = MagicMock()
+    def test_dev_step_does_not_observe_when_sampled(self):
+        agent, sim = self._agent()
+        observer = MagicMock()
+        sim.observers_by_role = {"Firm": {DEFAULT_ROLE: {"o": observer}}}
+        agent.dev_step(1)
+        observer.observe.assert_not_called()
+
+    def test_dev_step_observes_without_sampling(self):
+        agent, sim = self._agent(sampling=False)
+        observer = MagicMock()
+        sim.observers_by_role = {"Firm": {DEFAULT_ROLE: {"o": observer}}}
+        agent.dev_step(1)
+        observer.observe.assert_called_once_with(1, agent)
+
+    def test_schedule_method_name_and_callable(self):
+        agent, sim = self._agent()
+        sim.schedule.now = 2
+        by_name = agent.schedule(1.5, "step")
+        by_function = agent.schedule_at(5, print, 1, priority=3, tag="t")
+        assert (by_name.time, by_name.action, by_name.agent) == (3.5, agent.step, agent)
+        assert by_name.tag == "step"
+        assert (by_function.time, by_function.args, by_function.priority,
+                by_function.tag) == (5, (1,), 3, "t")
+        assert agent.pending_events() == [by_name, by_function]
+        assert agent.now == 2
+
+    def test_cancel_events_and_set_dead(self):
+        agent, sim = self._agent()
+        agent.schedule(1, "step")
+        agent.schedule(2, "step")
+        assert agent.cancel_events() == 2
+        agent.schedule(3, "step")
+        agent.set_dead()
+        assert sim.schedule.events == {}
+        sim.exit_simulation.assert_called_once_with(agent.name)
+
+    def test_cancel_events_without_event_schedule(self):
+        sim = _simulation()
+        agent = EventAgent(sim, None, 0, _agent_def())
+        sim.schedule = SimpleNamespace()
+        assert agent.cancel_events() == 0
+
+    def test_collect_space_actions(self):
+        agent, sim = self._agent(["Market"])
+        action = MagicMock(return_value="bought")
         sim.spaces["Market"].actions = {"buy": action}
-        agent = EventAgent(sim, None, 0, _agent_def(spaces=["Market"]))
-        agent.step(1)
-        sim.spaces["Market"].schedule.collect_event.assert_called_once_with(agent.an_event)
-        event = agent.an_event
+        (event,) = agent.collect_space_actions(1)
         assert isinstance(event, Event)
-        assert (event.time, event.action, event.agent) == (1, action, agent)
-        assert event.status == "active"
-        event.execute()
+        assert (event.time, event.action, event.agent, event.tag) == (1, action, agent, "buy")
+        assert event.execute() == "bought"
         action.assert_called_once_with(agent)
+
+    def test_collect_space_actions_without_actions(self):
+        from EcoSimpy.space import Space
+        agent, sim = self._agent()
+        sim.spaces = {"M": Space(sim, "M")}
+        agent.spaces = dict(sim.spaces)
+        assert agent.collect_space_actions() == []
 
 
 # ===========================================================================

@@ -5,9 +5,14 @@ The space class and the associated classes
 from collections import OrderedDict
 from .entityVars import EntityVarsCreator
 from .modelFormat import normalize_spaces
+from .schedule import deferred
 
 class Space(object):
     """ The space class """
+
+    # actions offered to the agents of the space ({name: function(agent)}),
+    # scheduled by EventAgent.collect_space_actions
+    actions = {}
     def __init__(self, simulation, name):
         """ Initialize Space Class """
 
@@ -20,12 +25,18 @@ class Space(object):
 
 
     def enter(self, agent_name, agent):
-        """ An agent enter the a space object """
+        """ An agent enter the a space object (in the decision phase of a
+        two-phase batch, at the end of the batch) """
+        if deferred(self.simulation, self.enter, agent_name, agent):
+            return
         if agent_name not in self.agents:
             self.agents[agent_name] = agent
 
     def exit(self, agent_name):
-        """ An agent exits a space object """
+        """ An agent exits a space object (in the decision phase of a
+        two-phase batch, at the end of the batch) """
+        if deferred(self.simulation, self.exit, agent_name):
+            return
         if agent_name in self.agents:
             del self.agents[agent_name]
 

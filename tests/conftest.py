@@ -150,12 +150,13 @@ def sim_app(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "path", list(sys.path))
     _forget_user_modules()
 
-    def make(model=None, scenarios=None, name="app"):
+    def make(model=None, scenarios=None, name="app", agents_py=AGENTS_PY,
+             spaces_py=SPACES_PY):
         app = tmp_path / name
         for folder in ("models", "scenarios", "runs", "results"):
             (app / folder).mkdir(parents=True, exist_ok=True)
-        (app / "agents.py").write_text(AGENTS_PY)
-        (app / "spaces.py").write_text(SPACES_PY)
+        (app / "agents.py").write_text(agents_py)
+        (app / "spaces.py").write_text(spaces_py)
         make_config_json(str(app))
         model = copy.deepcopy(model if model is not None else new_model())
         scenarios = copy.deepcopy(scenarios if scenarios is not None else new_scenarios())
@@ -180,3 +181,122 @@ def defs():
 def runs_dir():
     """ Returns the runs directory of an app directory """
     return lambda app_dir: os.path.join(app_dir, "runs")
+
+
+# ---------------------------------------------------------------------------
+# Golden simulation: a model whose observations depend on the order of the
+# agents and spaces and on every random generator (simulation.random, random,
+# np.random), used to compare schedules (and, later, execution modes) run
+# with the same seed.
+# ---------------------------------------------------------------------------
+
+GOLDEN_SEED = 20261211
+
+GOLDEN_AGENTS_PY = '''
+import random
+
+import numpy as np
+
+from EcoSimpy import DiscreteEventAgent
+
+
+class Firm(DiscreteEventAgent):
+    def step(self):
+        market = self.spaces["Market"]
+        # the ticket depends on the order of the agents in the step
+        self.ticket = market.counter
+        market.counter += 1
+        self.draw = self.simulation.random.random()
+        self.noise = float(np.random.uniform()) + random.random()
+
+
+class Household(DiscreteEventAgent):
+    def step(self):
+        self.seen = self.spaces["Market"].counter
+'''
+
+GOLDEN_SPACES_PY = '''
+from EcoSimpy import Space
+
+
+class Market(Space):
+    def update(self):
+        self.D_t = self.D_t + self.counter
+
+
+class Bank(Space):
+    def update(self):
+        self.rate = self.rate * 1.1 + self.simulation.random.random()
+'''
+
+
+def golden_model(schedule=None):
+    """ model.json of the golden simulation (schedule: the schedule definition) """
+    return {
+        "simulation_name": "Golden",
+        "model_name": "GoldenModel",
+        "simulation_parameters": {},
+        "schedule": schedule or {"Schd": {"schedule_type": "MixedSchedule"}},
+        "spaces": {"Market": {"space_type": "Market", "has_observer": True},
+                   "Bank": {"space_type": "Bank", "has_observer": True}},
+        "agents": {"Firm": {"agent_type": "Firm",
+                            "agent_spaces": {"Market": True},
+                            "no_of_agents": 5, "has_observer": True},
+                   "Household": {"agent_type": "Household",
+                                 "agent_spaces": {"Market": True, "Bank": True},
+                                 "no_of_agents": 3, "has_observer": True}},
+    }
+
+
+def golden_scenarios(no_of_runs=2, no_of_steps=6, step_interval=1):
+    """ scenarios.json of the golden simulation """
+    observed = lambda value: {"var_type": "deterministic", "var_value": value,
+                              "observed": True}
+    return {"scenarios": {"S1": {
+        "scenario_type": "Scenario",
+        "scenario_parameters": {"no_of_runs": no_of_runs,
+                                "no_of_steps": no_of_steps,
+                                "step_unit": "step",
+                                "step_interval": step_interval},
+        "scenario_variables": {},
+        "spaces_init": {"Market": {"counter": observed(0), "D_t": observed(0)},
+                        "Bank": {"rate": observed(1.0)}},
+        "agents_init": {
+            "Firm": {"ticket": observed(-1), "draw": observed(0.0),
+                     "noise": observed(0.0),
+                     "k": {"var_type": "stochastic",
+                           "var_dist": {"distribution": "uniform",
+                                        "parameters": {"low": 0, "high": 1}},
+                           "observed": True}},
+            "Household": {"seen": observed(-1)}},
+    }}}
+
+
+@pytest.fixture
+def run_observations(sim_app):
+    """ Factory: run_observations(schedule=None, seed=GOLDEN_SEED, name=...,
+    **scenario_args) -> {observer_name: DataFrame}
+
+    Builds and runs the golden simulation with the schedule definition given
+    (default MixedSchedule) and returns the observations of each observer,
+    without the wall-clock column 'time'. """
+    import pandas as pd
+    from EcoSimpy import Simulation
+
+    def run(schedule=None, seed=GOLDEN_SEED, name="golden", **scenario_args):
+        _forget_user_modules()
+        app = sim_app(golden_model(schedule), golden_scenarios(**scenario_args),
+                      name=name, agents_py=GOLDEN_AGENTS_PY,
+                      spaces_py=GOLDEN_SPACES_PY)
+        sim = Simulation(app, seed=seed)
+        sim.execute_simulation()
+        return {obs_name: pd.read_parquet(obs.filename).drop(columns=["time"])
+                for obs_name, obs in sim.observers.items()}
+
+    return run
+
+
+@pytest.fixture
+def golden_observations(run_observations):
+    """ Observations of the golden simulation with MixedSchedule and GOLDEN_SEED """
+    return run_observations(name="golden_mixed")

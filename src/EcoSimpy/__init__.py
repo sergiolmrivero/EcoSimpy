@@ -40,7 +40,12 @@ spaces and agents variables are initialized, then the schedule runs
 "no_of_runs" runs of "no_of_steps" steps. In each step every agent acts
 (dev_step: step() and its observers) and then every space is updated
 (dev_update: update() and its observers). At the end the observers close
-their files.
+their files. With a seed, the random generators are seeded again at the
+start of each scenario and run (Simulation.seed_run).
+execute_simulation(parallel_runs=N) / run_simulation(parallel_runs=N)
+executes the runs of the scenarios with reset_each_run in N processes and
+gives the same observation files as the serial execution with the same
+seed (the main script must be under if __name__ == "__main__":).
 
 Modules
 -------
@@ -51,19 +56,27 @@ simulation      Simulation: reads config.json, model.json and scenarios.json,
                 mixed_agents, mixed_spaces, ...).
 schedule        Schedule (interface) and its implementations:
                 MixedSchedule (agents and spaces in random order each step)
-                and EventSchedule (collects Events by event_id; execution
-                not implemented yet). ScheduleCreator builds the schedule of
+                and EventSchedule (discrete events in a priority queue,
+                step_unit "step" or "time"; step ticks run the
+                MixedSchedule models unchanged; periodic sampling observes
+                the EventAgents; observers get a sim_time column;
+                execution "serial", "two_phase" (batches executed in a
+                decision phase and a commit phase) or "threads" (the
+                decision phase in a thread pool); check_parallel warns
+                (ParallelOrderWarning) when a batch depends on its order). ScheduleCreator builds the schedule of
                 model.json.
 scenario        Scenario: parameters (no_of_runs, no_of_steps, step_unit,
-                step_interval, reset_each_run, and any other) and variables of
+                step_interval, reset_each_run, reset_spaces_each_run, and any
+                other) and variables of
                 a scenario; initializes the spaces variables (spaces_init, by
                 space name or type) and the agents variables (agents_init, by
                 agent type) and executes the runs. ScenarioCreator builds the
                 scenarios of scenarios.json.
 agent           Agent (name, type, role, spaces, alive state, variables),
                 DiscreteEventAgent (acts once per step and informs the
-                observers of its type and role) and EventAgent (creates
-                Events for the actions of its spaces).
+                observers of its type and role) and EventAgent (acts
+                through the events it schedules: on_start, schedule,
+                schedule_at; observed by the sampling of EventSchedule).
                 AgentPopulationCreator creates the populations of model.json,
                 grouped by agent_type and agent_role; AgentCreator creates a
                 single agent.
@@ -112,7 +125,8 @@ __copyright__ = 'Copyright %s Sergio Rivero' % datetime.date.today().year
 from .simulation import Simulation
 
 # Schedule-related classes
-from .schedule import Schedule, EventSchedule, MixedSchedule, ScheduleCreator
+from .schedule import (Schedule, EventSchedule, MixedSchedule, ScheduleCreator,
+                       ParallelOrderWarning, gil_enabled)
 
 # Scenario-related classes
 from .scenario import Scenario, ScenarioCreator

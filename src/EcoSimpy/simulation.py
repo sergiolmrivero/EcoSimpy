@@ -8,11 +8,20 @@ Simulation Class (This implements a batch simulation)
 import os
 import json
 import sys
+import concurrent.futures
+import contextlib
+import io
+import multiprocessing
+import secrets
+import shutil
+import tempfile
 import random as rnd
 import datetime as dt
 import time
 
-from .schedule import ScheduleCreator
+import numpy as np
+
+from .schedule import ScheduleCreator, deferred
 from .scenario import ScenarioCreator
 from .modelFormat import (normalize_model_defs, normalize_agents,
                           normalize_spaces, group_agents_by_type_and_role,
@@ -64,10 +73,18 @@ class Simulation(object):
                  app_dir, 
                  config_file="config.json", 
                  model_file="model.json", 
-                 scenarios_file="scenarios.json", 
-                 clean_run=True):
+                 scenarios_file="scenarios.json",
+                 clean_run=True,
+                 seed=None):
 
-        """ Initialize a Simulation """
+        """ Initialize a Simulation
+
+        seed (int, optional) has precedence over the "seed" of the
+        simulation_parameters in model.json (see set_seed).
+        """
+        # kept to create the same simulation in other processes (parallel runs)
+        self.init_args = dict(app_dir=app_dir, config_file=config_file,
+                              model_file=model_file, scenarios_file=scenarios_file)
         if os.name == 'nt':
             self.simulation_config_file = app_dir + config_file
         else:
@@ -122,18 +139,82 @@ class Simulation(object):
 
         sys.path.insert(0, self.path_to_app)
 
-        self.seed = time.time()
+        self.set_seed(seed)
+
+    def set_seed(self, seed=None):
+        """ Sets the random seed of the simulation.
+
+        The seed is the argument seed or, if it is None, the "seed" of the
+        simulation_parameters (model.json). With a seed, the global generators
+        (random and np.random, used by the var_dist of the variables and by
+        many models) are also seeded, so that the same seed gives the same
+        simulation. Without a seed, the seed is time.time() and the global
+        generators are not touched (the old behavior).
+        """
+        if seed is None and isinstance(self.json_model_defs, dict):
+            seed = (self.json_model_defs.get('simulation_parameters') or {}).get('seed')
+        if seed is None:
+            self.seed = time.time()
+            self.seeded = False
+        else:
+            if isinstance(seed, bool) or not isinstance(seed, int):
+                raise TypeError(f"seed must be an int, not {seed!r} (simulation.py)")
+            self.seed = seed
+            self.seeded = True
+            rnd.seed(seed)
+            np.random.seed(seed % 2**32)
         self.random = rnd.Random(self.seed)
+        # source of the random generators of the agents (agent_rng)
+        self.seed_sequence = np.random.SeedSequence(self.seed if self.seeded else None)
+        return self.seed
+
+    def _derived_seed(self, *parts):
+        """ An int seed derived from the seed of the simulation and parts """
+        spawn_key = [0]   # 0: run seeds; agent_rng keys start with a length > 0
+        for part in parts:
+            data = str(part).encode()
+            spawn_key += [len(data), *data]
+        sequence = np.random.SeedSequence(self.seed_sequence.entropy,
+                                          spawn_key=tuple(spawn_key))
+        return int(sequence.generate_state(1, np.uint64)[0])
+
+    def seed_run(self, scenario_name, run_nr=None):
+        """ With a seed, seeds random, np.random and self.random with a seed
+        derived from the simulation seed, the scenario and the run (run_nr
+        None: the start of the scenario). Called by Scenario at the start of
+        each scenario and run, so a run draws the same numbers whatever
+        the runs executed before it (and in another process, see
+        run_simulation(parallel_runs)). Without a seed it does nothing.
+        Returns the seed used (or None). """
+        if not getattr(self, 'seeded', False):
+            return None
+        seed = self._derived_seed(scenario_name, "" if run_nr is None else run_nr)
+        rnd.seed(seed)
+        np.random.seed(seed % 2**32)
+        self.random.seed(seed)
+        return seed
+
+    def agent_rng(self, agent_name, scenario_name="", run_nr=""):
+        """ A numpy random Generator for an agent, derived from the seed of
+        the simulation, the agent name, the scenario and the run: the same
+        arguments give the same stream, whatever the order of the calls """
+        spawn_key = []
+        for part in (agent_name, scenario_name, run_nr):
+            data = str(part).encode()
+            spawn_key += [len(data), *data]
+        return np.random.default_rng(np.random.SeedSequence(
+            self.seed_sequence.entropy, spawn_key=tuple(spawn_key)))
 
 
-    def execute_simulation(self):
+    def execute_simulation(self, parallel_runs=None):
         """
         Execute the complete simulation workflow.
         
-        Initializes the simulation environment and then runs the simulation.
+        Initializes the simulation environment and then runs the simulation
+        (parallel_runs: see run_simulation).
         """
         self.initialize_simulation()
-        self.run_simulation()
+        self.run_simulation(parallel_runs=parallel_runs)
 
      
     def initialize_simulation(self):
@@ -329,19 +410,121 @@ class Simulation(object):
 
 
 ### Simulation Execution
-    def run_simulation(self):
+    def run_simulation(self, parallel_runs=None):
         """
         Executes a Simulation.
 
         This method gets all scenarios in the json definition and executes
-        the defined number of runs for each scenario
+        the defined number of runs for each scenario.
+
+        parallel_runs (int, optional; default: the "parallel_runs" of the
+        simulation_parameters, else 1): with N > 1, the runs are executed in
+        N processes (see _run_parallel).
         """
+        if parallel_runs is None:
+            parallel_runs = (self.json_model_defs.get('simulation_parameters') or {}
+                             ).get('parallel_runs', 1)
+        if isinstance(parallel_runs, bool) or not isinstance(parallel_runs, int) \
+                or parallel_runs < 1:
+            raise ValueError(f"parallel_runs must be a positive int, not "
+                             f"{parallel_runs!r} (simulation.py)")
+        if parallel_runs > 1:
+            return self._run_parallel(parallel_runs)
         self.pre_simulation()
 
         for scenario in self.scenarios.values():
             self.active_scenario = scenario
             scenario.execute_scenario()
         
+        self.post_simulation()
+
+    @staticmethod
+    def runs_are_independent(scenario):
+        """ The runs of a scenario can be executed in other processes when
+        they do not continue from the previous run: reset_each_run is true
+        (or there is only one run) """
+        return bool(scenario.reset_each_run) or int(scenario.no_of_runs) <= 1
+
+    def _run_parallel(self, processes):
+        """
+        Executes the runs in processes (concurrent.futures.ProcessPoolExecutor
+        with the "spawn" start method).
+
+        Each task is one run (scenario, run_nr): the process creates its own
+        Simulation (the same app, model and scenarios, clean_run False and the
+        same seed), initializes it, executes pre_simulation, the
+        pre_scenario of the scenario, the run and post_simulation; its
+        observers write to a temporary directory in runs/. This process then
+        appends the files of each run, in the order of the scenarios and of
+        the runs, to its own observers, so the observation files have the
+        same names and rows (but the time column) as in a serial execution
+        with the same seed.
+
+        The runs of a scenario with reset_each_run false (and more than one
+        run) continue from each other: they are executed here, serially,
+        with a message. Every scenario starts from the initial state of the
+        simulation (not from the end of the previous scenario). Without a
+        seed, a seed is drawn and printed. The prints of the processes are
+        discarded.
+        """
+        if not self.seeded:
+            self.set_seed(secrets.randbits(63))
+            print(f"Parallel runs without a seed: the seed is {self.seed} (simulation.py)")
+        scenarios = list(self.scenarios.values())
+        for scenario in scenarios:
+            scenario.initialize_parameters()
+            if not self.runs_are_independent(scenario):
+                print(f"Scenario {scenario.name}: reset_each_run is false, so its runs "
+                      "depend on each other; they are executed serially "
+                      "(simulation.py)")
+        os.makedirs(self.path_to_runs, exist_ok=True)
+        work_dir = tempfile.mkdtemp(prefix=".parallel_runs_", dir=self.path_to_runs)
+        tasks = [(index, scenario, run_nr)
+                 for index, scenario in enumerate(scenarios)
+                 if self.runs_are_independent(scenario)
+                 for run_nr in range(int(scenario.no_of_runs))]
+        print(f"Parallel runs: {len(tasks)} runs in {processes} processes (simulation.py)")
+        try:
+            with concurrent.futures.ProcessPoolExecutor(
+                    max_workers=processes,
+                    mp_context=multiprocessing.get_context("spawn")) as pool:
+                futures = {(index, run_nr): pool.submit(
+                               _execute_one_run, self.init_args, self.seed,
+                               scenario.name, run_nr,
+                               os.path.join(work_dir, f"scenario{index}_run{run_nr}"))
+                           for index, scenario, run_nr in tasks}
+                try:
+                    self._collect_parallel(scenarios, futures)
+                except BaseException:
+                    pool.shutdown(wait=True, cancel_futures=True)
+                    raise
+        finally:
+            shutil.rmtree(work_dir, ignore_errors=True)
+
+    def _collect_parallel(self, scenarios, futures):
+        """ Executes the serial scenarios and appends the files of the runs
+        of the others, in order; then post_simulation """
+        self.pre_simulation()
+        for index, scenario in enumerate(scenarios):
+            self.active_scenario = scenario
+            if not self.runs_are_independent(scenario):
+                scenario.execute_scenario()
+                continue
+            for run_nr in range(int(scenario.no_of_runs)):
+                try:
+                    files = futures[(index, run_nr)].result()
+                except BaseException as error:
+                    error.add_note(f"in the run {run_nr} of the scenario "
+                                   f"{scenario.name} (parallel run, simulation.py)")
+                    if isinstance(error, concurrent.futures.process.BrokenProcessPool):
+                        error.add_note("Each process imports the main script again: the "
+                                       "code that runs the simulation must be under "
+                                       "if __name__ == '__main__': (simulation.py)")
+                    raise
+                for observer_name, filename in files.items():
+                    if filename is not None:
+                        self.observers[observer_name].append_file(filename)
+                print(f"Scenario {scenario.name} run {run_nr} done (simulation.py)")
         self.post_simulation()
 
     def pre_simulation(self):
@@ -504,19 +687,31 @@ class Simulation(object):
         self.agents_by_role.get(agent.type, {}).get(role, {}).pop(agent_name, None)
 
     def enter_model(self, agent_name, agent):
-        """ An agent enters the model (is included in agents dict) """
+        """ An agent enters the model (is included in agents dict);
+        in the decision phase of a two-phase batch, at the end of the batch """
+        if deferred(self, self.enter_model, agent_name, agent):
+            return
         self._add_agent(agent_name, agent)
 
     def exit_model(self, agent_name):
-        """ An agent exits the model (is deleted from agents dict) """
+        """ An agent exits the model (is deleted from agents dict);
+        in the decision phase of a two-phase batch, at the end of the batch """
+        if deferred(self, self.exit_model, agent_name):
+            return
         self._remove_agent(agent_name, "model")
 
     def enter_simulation(self, agent_name, agent):
-        """ An agent enters the simulation (is included in agents dict) """
+        """ An agent enters the simulation (is included in agents dict);
+        in the decision phase of a two-phase batch, at the end of the batch """
+        if deferred(self, self.enter_simulation, agent_name, agent):
+            return
         self._add_agent(agent_name, agent)
 
     def exit_simulation(self, agent_name):
-        """ An agent exits the simulation (is deleted from agents dict) """
+        """ An agent exits the simulation (is deleted from agents dict);
+        in the decision phase of a two-phase batch, at the end of the batch """
+        if deferred(self, self.exit_simulation, agent_name):
+            return
         self._remove_agent(agent_name, "simulation")
 
 
@@ -564,3 +759,22 @@ class Simulation(object):
         for space_name in spaces_names:
             if space_name in self.spaces:
                 yield self.spaces[space_name]
+
+
+def _execute_one_run(init_args, seed, scenario_name, run_nr, runs_dir):
+    """ Executes one run of a scenario in a new Simulation (in a process of
+    Simulation.run_simulation(parallel_runs)); its observers write to
+    runs_dir. Returns {observer_name: file name or None} """
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        simulation = Simulation(**init_args, clean_run=False, seed=seed)
+        os.makedirs(runs_dir, exist_ok=True)
+        simulation.path_to_runs = runs_dir
+        simulation.initialize_simulation()
+        scenario = simulation.scenarios[scenario_name]
+        simulation.active_scenario = scenario
+        simulation.pre_simulation()
+        scenario.pre_scenario()
+        scenario.execute_run(run_nr)
+        scenario.post_scenario()
+        simulation.post_simulation()
+        return {name: observer.close() for name, observer in simulation.observers.items()}

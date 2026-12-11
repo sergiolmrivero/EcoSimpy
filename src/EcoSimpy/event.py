@@ -1,9 +1,11 @@
-
-
-
+# -*- coding: utf-8 -*-
+"""
+Definition of the class Event (the scheduled actions of EventSchedule)
+"""
 from __future__ import annotations
 
 import itertools
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -16,11 +18,14 @@ class Event:
     agent data can be used to describe the event's scheduling context.
 
     Each event has a unique event_id (given automatically when not passed),
-    used by EventSchedule to keep the collected events.
+    used by EventSchedule to keep the pending events. EventSchedule does not
+    use the comparison of the events: it orders them by (time, priority) and,
+    at a tie, by the order of scheduling (or at random).
 
-    REORGANIZE IN FUTURE IMPLEMENTATION TO SEPARATE PRIORITY AND ACTION HANDLING
-
-    ********** NOT IMPLEMENTED YET *************** (2026-12-08 - Rivero)
+    parallel marks an event that may run in a parallel batch (used by the
+    parallel execution of EventSchedule; ignored by the serial one).
+    tag is a free label (e.g. the name of the action), for debugging and for
+    finding events.
     """
 
     time: float
@@ -32,9 +37,13 @@ class Event:
     cancelled: bool = field(default=False, compare=False)
     status: str = field(default="active", compare=False)
     event_id: int = field(default=0, compare=False)
+    parallel: bool = field(default=False, compare=False)
+    tag: str | None = field(default=None, compare=False)
 
-    # source of the automatic event ids (class attribute, not a field)
+    # source of the automatic event ids (class attributes, not fields); the
+    # lock keeps the ids unique when events are created by several threads
     _ids = itertools.count(1)
+    _ids_lock = threading.Lock()
 
     def __init__(
         self,
@@ -47,6 +56,8 @@ class Event:
         cancelled: bool = False,
         status: str = "active",
         event_id: int | None = None,
+        parallel: bool = False,
+        tag: str | None = None,
     ) -> None:
         """Initialize an event.
 
@@ -71,7 +82,12 @@ class Event:
         self.kwargs = dict(kwargs) if kwargs is not None else {}
         self.cancelled = bool(cancelled)
         self.status = status
-        self.event_id = next(Event._ids) if event_id is None else event_id
+        if event_id is None:
+            with Event._ids_lock:
+                event_id = next(Event._ids)
+        self.event_id = event_id
+        self.parallel = bool(parallel)
+        self.tag = tag
 
         if self.status not in {"active", "inactive"}:
             raise ValueError("status must be 'active' or 'inactive'")
@@ -89,10 +105,17 @@ class Event:
         self.status = status
 
     def execute(self) -> Any:
-        """Execute the event unless it has been cancelled."""
+        """Execute the event unless it has been cancelled.
+
+        The agent (when given) is passed as the first argument of the action,
+        except when the action is a method bound to the agent itself
+        (e.g. agent.buy), which already receives it as self.
+        """
         if self.cancelled or self.status == "inactive":
             return None
-        arguments = (*((self.agent,) if self.agent is not None else ()), *self.args)
+        pass_agent = (self.agent is not None
+                      and getattr(self.action, "__self__", None) is not self.agent)
+        arguments = (*((self.agent,) if pass_agent else ()), *self.args)
         return self.action(*arguments, **self.kwargs)
 
 

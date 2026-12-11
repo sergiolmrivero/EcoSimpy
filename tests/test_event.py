@@ -190,19 +190,20 @@ class TestEventWithSchedule:
         from EcoSimpy.agent import EventAgent
         from EcoSimpy.schedule import EventSchedule
         sim = MagicMock()
+        sim.observers_by_role = {}
         market = MagicMock()
         market.actions = {"buy": MagicMock(return_value="bought")}
-        market.schedule = EventSchedule("E", sim)
         sim.spaces = {"Market": market}
+        sim.schedule = EventSchedule("E", sim)
         agent = EventAgent(sim, None, 0, {"agent_type": "Trader",
                                           "agent_spaces": ["Market"]})
-        return agent, market
+        return agent, sim.schedule
 
-    def test_event_agent_step_collects_in_event_schedule(self):
-        agent, market = self._agent()
-        agent.step(3)
-        (event,) = market.schedule.events.values()
-        assert market.schedule.events == {event.event_id: event}
+    def test_space_actions_go_to_the_simulation_schedule(self):
+        agent, schedule = self._agent()
+        agent.collect_space_actions(3)
+        (event,) = schedule.events.values()
+        assert schedule.events == {event.event_id: event}
         assert event.time == 3 and event.agent is agent
         assert event.execute() == "bought"
 
@@ -214,8 +215,28 @@ class TestEventWithSchedule:
             schedule.collect_event(event)
         assert list(schedule.events.values()) == events
 
-    def test_several_steps_collect_several_events(self):
-        agent, market = self._agent()
-        agent.step(1)
-        agent.step(2)
-        assert sorted(e.time for e in market.schedule.events.values()) == [1, 2]
+    def test_several_times_collect_several_events(self):
+        agent, schedule = self._agent()
+        agent.collect_space_actions(1)
+        agent.collect_space_actions(2)
+        assert sorted(e.time for e in schedule.events.values()) == [1, 2]
+
+    def test_agent_events_are_executed_by_the_schedule(self):
+        agent, schedule = self._agent()
+        done = []
+        agent.schedule_at(1, lambda a, x: done.append((a, x)), "x")
+        schedule.execute("scn", "time", 1, 5, 0)
+        assert done == [(agent, "x")]
+
+
+class TestParallelAndTag:
+    def test_defaults(self):
+        event = Event(0, _action)
+        assert (event.parallel, event.tag) == (False, None)
+
+    def test_given(self):
+        event = Event(0, _action, parallel=1, tag="buy")
+        assert (event.parallel, event.tag) == (True, "buy")
+
+    def test_not_used_in_comparison(self):
+        assert Event(1, _action, parallel=True, tag="a") == Event(1, _action, tag="b")

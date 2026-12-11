@@ -37,6 +37,8 @@ class Scenario(object):
         # that they are Scenario attributes.
         self.no_of_runs: int = 1
         self.reset_each_run: bool = False
+        # with reset_each_run, also initialize the spaces variables at each run
+        self.reset_spaces_each_run: bool = False
         self.step_unit: str = "step"
         self.step_interval: float = 1
         self.no_of_steps: int = 10
@@ -112,14 +114,31 @@ class Scenario(object):
         # yappi.start() # init profiling
         self.pre_scenario()
         for run_nr in range(self.no_of_runs):
-            if self.reset_each_run:
-                self.pre_run()
-            self.run(run_nr)
+            self.execute_run(run_nr)
         self.post_scenario()
+
+    def execute_run(self, run_nr):
+        """
+        Execute one run of the scenario: the random generators of the
+        simulation get the seed of the run (when the simulation has a seed),
+        the agents (and spaces) are initialized if reset_each_run is true,
+        and the schedule runs.
+        """
+        self._seed(run_nr)
+        if self.reset_each_run:
+            self.pre_run()
+        self.run(run_nr)
+
+    def _seed(self, run_nr=None):
+        """ Seeds the generators for the scenario (run_nr None) or a run """
+        seed_run = getattr(self.simulation, 'seed_run', None)
+        if callable(seed_run):
+            seed_run(self.name, run_nr)
 
     def pre_scenario(self):
         """ Initializes the scenario parameters, 
         variable, schedule, agents vars etc. """
+        self._seed()
         self.initialize_parameters()
         self.initialize_variables()
         self.initialize_schedule()
@@ -127,9 +146,12 @@ class Scenario(object):
         self.initialize_agents()
 
     def pre_run(self):
-        """ Initializes the scenario parameters, 
-            variable, schedule, agents vars etc. 
+        """ Initializes the agents variables (and, if reset_spaces_each_run
+            is true, the spaces variables) at the start of a run, in the order
+        of pre_scenario (spaces first)
         """
+        if self.reset_spaces_each_run:
+            self.initialize_spaces()
         self.initialize_agents()
             
     def run(self, run_nr):
