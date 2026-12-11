@@ -88,10 +88,10 @@ class TestNormalizeSchedule:
         assert result == {"S": {"schedule_type": "MixedSchedule", "schedule_name": "S"}}
 
     def test_list_format(self):
-        result = normalize_schedule([{"schedule_type": "PoolSchedule",
+        result = normalize_schedule([{"schedule_type": "EventSchedule",
                                       "schedule_name": "P"}])
         assert list(result) == ["P"]
-        assert result["P"]["schedule_type"] == "PoolSchedule"
+        assert result["P"]["schedule_type"] == "EventSchedule"
 
     def test_dict_by_name_format(self):
         result = normalize_schedule({"S": {"schedule_type": "MixedSchedule"}})

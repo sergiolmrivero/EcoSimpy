@@ -8,6 +8,7 @@
 import numpy as np
 
 from .scenarioFormat import normalize_entities_init
+from . import probDistributions
 
 
 class EntityVarsCreator(object):
@@ -81,24 +82,28 @@ class EntityVar(object):
         self.value = value
         self.generate_value()
 
-    def generate_value(self): ### this needs to be refatored to generate values from distributions as specified in the variable definition and not to execute the code directly
-        
-        """ Generates the value for the 
-            agent  stochastic variable 
-            using the definition 
-            in the variable object 
+    def generate_value(self):
+        """ Generates the value of the variable and returns it.
+
+            deterministic: the value of the definition (var_value).
+            stochastic: a draw of the distribution (var_dist), described as
+              - a dict {"distribution": name, "parameters": dict | list}:
+                the value is drawn by the function of the distribution in
+                probDistributions (no code is evaluated);
+              - a string, e.g. "np.random.uniform(0, 1)" (old format):
+                the expression is evaluated with numpy as np.
+            If the distribution cannot be drawn, the value is None.
         """
         if self.var_type == 'stochastic':
             try:
-                if not isinstance(self.dist, str):
-                    raise TypeError("distribution must be a string")
-                self.value = eval(self.dist)
+                if isinstance(self.dist, dict):
+                    self.value = probDistributions.generate_value(self.dist)
+                elif isinstance(self.dist, str):
+                    self.value = eval(self.dist)
+                else:
+                    raise TypeError("distribution must be a dict or a string")
             except Exception as e:
                 print(f"Error evaluating distribution {self.dist} for variable {self.name}: {e}")
                 self.value = None
-             
+
         return self.value
-    
- 
-
-

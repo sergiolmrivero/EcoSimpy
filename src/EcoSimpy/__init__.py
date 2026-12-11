@@ -50,10 +50,9 @@ simulation      Simulation: reads config.json, model.json and scenarios.json,
                 agents_of_role, enter_simulation, exit_simulation,
                 mixed_agents, mixed_spaces, ...).
 schedule        Schedule (interface) and its implementations:
-                MixedSchedule (agents and spaces in random order each step),
-                PoolSchedule (agents and spaces in definition order) and
-                EventSchedule (collects Events by event_id; execution not
-                implemented yet). ScheduleCreator builds the schedule of
+                MixedSchedule (agents and spaces in random order each step)
+                and EventSchedule (collects Events by event_id; execution
+                not implemented yet). ScheduleCreator builds the schedule of
                 model.json.
 scenario        Scenario: parameters (no_of_runs, no_of_steps, step_unit,
                 step_interval, reset_each_run, and any other) and variables of
@@ -74,9 +73,16 @@ event           Event: a scheduled action (time, priority, action, agent,
                 args, kwargs), ordered by time and priority, with a unique
                 event_id; can be cancelled, deactivated and executed.
 entityVars      EntityVar: a variable definition, deterministic ("var_value")
-                or stochastic ("var_dist", an expression evaluated with numpy
-                as np, e.g. "np.random.uniform(0, 1)"). EntityVarsCreator
-                creates the variables of a scenario for each entity type.
+                or stochastic ("var_dist": a dict {"distribution": name,
+                "parameters": {...}} drawn by probDistributions, or, in the
+                old format, an expression evaluated with numpy as np, e.g.
+                "np.random.uniform(0, 1)"). EntityVarsCreator creates the
+                variables of a scenario for each entity type.
+probDistributions
+                The distributions of var_dist as functions (normal, uniform,
+                lognormal, exponential, beta, gamma, triangular, bernoulli,
+                binomial, poisson, randint, choice, multinomial), with the
+                parameters of np.random; generate_value draws one value.
 observer        Observer: records the observed variables of the agents of a
                 type and role, or of a space, in a zstd-compressed parquet
                 file (runs/<simulation>_<observer>_<time>.parquet), written in
@@ -97,7 +103,7 @@ make_config_json
 import datetime
 
 __title__ = 'EcoSimpy'
-__version__ = '0.1.1'
+__version__ = '0.2.0'
 __license__ = 'GPL-3.0'
 __copyright__ = 'Copyright %s Sergio Rivero' % datetime.date.today().year
 
@@ -106,7 +112,7 @@ __copyright__ = 'Copyright %s Sergio Rivero' % datetime.date.today().year
 from .simulation import Simulation
 
 # Schedule-related classes
-from .schedule import Schedule, EventSchedule, PoolSchedule, MixedSchedule, ScheduleCreator
+from .schedule import Schedule, EventSchedule, MixedSchedule, ScheduleCreator
 
 # Scenario-related classes
 from .scenario import Scenario, ScenarioCreator

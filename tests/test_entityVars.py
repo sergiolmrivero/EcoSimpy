@@ -10,6 +10,7 @@ Unit : EntityVar (deterministic / stochastic values)
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
 from EcoSimpy.entityVars import EntityVar, EntityVarsCreator
@@ -44,6 +45,60 @@ class TestEntityVar:
 
     @pytest.mark.parametrize("bad_dist", [None, 3, "undefined_name(1)", "1/0"])
     def test_invalid_distribution_gives_none(self, bad_dist, capsys):
+        var = EntityVar("k", "stochastic", bad_dist, value=5)
+        assert var.value is None
+        assert "Error evaluating distribution" in capsys.readouterr().out
+
+
+class TestEntityVarDistributionDict:
+    """var_dist described as {"distribution": name, "parameters": ...}"""
+
+    def test_parameters_by_name(self):
+        var = EntityVar("k", "stochastic",
+                        {"distribution": "uniform", "parameters": {"low": 2, "high": 3}})
+        for _ in range(20):
+            assert 2 <= var.generate_value() < 3
+
+    def test_parameters_by_position(self):
+        var = EntityVar("k", "stochastic", {"distribution": "uniform", "parameters": [5, 6]})
+        assert 5 <= var.value < 6
+
+    def test_default_parameters(self):
+        var = EntityVar("k", "stochastic", {"distribution": "uniform"})
+        assert 0 <= var.value < 1
+
+    def test_returns_value_and_stores_it(self):
+        var = EntityVar("k", "stochastic", {"distribution": "poisson", "parameters": {"lam": 3}})
+        value = var.generate_value()
+        assert value == var.value
+
+    def test_same_draws_as_eval_with_same_seed(self):
+        np.random.seed(42)
+        old = EntityVar("k", "stochastic", "np.random.lognormal(1.608189, 0.049969)").value
+        np.random.seed(42)
+        new = EntityVar("k", "stochastic",
+                        {"distribution": "lognormal",
+                         "parameters": {"mean": 1.608189, "sigma": 0.049969}}).value
+        assert old == new
+
+    def test_bernoulli_replaces_bool_expression(self):
+        np.random.seed(7)
+        old = [EntityVar("u", "stochastic", "bool(np.random.random() < 0.08)").value
+               for _ in range(50)]
+        np.random.seed(7)
+        new = [EntityVar("u", "stochastic",
+                         {"distribution": "bernoulli", "parameters": {"p": 0.08}}).value
+               for _ in range(50)]
+        assert old == new
+        assert all(isinstance(v, bool) for v in new)
+
+    @pytest.mark.parametrize("bad_dist", [
+        {"distribution": "nonexistent"},
+        {"parameters": {"low": 0}},
+        {"distribution": "uniform", "parameters": {"wrong_name": 1}},
+        {"distribution": "uniform", "parameters": 3},
+    ])
+    def test_invalid_description_gives_none(self, bad_dist, capsys):
         var = EntityVar("k", "stochastic", bad_dist, value=5)
         assert var.value is None
         assert "Error evaluating distribution" in capsys.readouterr().out

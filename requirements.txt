@@ -1,17 +1,7 @@
-#data science
+# data science
 numpy>=2.4.3
 pandas>=3.0.1
 pyarrow>=26.0.1
-scipy>=1.17.1
 
-# data visualization
-matplotlib>=3.10.8
-
-# profiler
-yappi>=1.7.6
-
-# others
+# progress bars
 tqdm>=4.67.3
-datetime>=6.0
-sortedcontainers >= 2.4.0
-altair>=6.0.0

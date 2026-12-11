@@ -1,8 +1,6 @@
 import os
 import json
 
-from altair import Description
-
 def get_abs_path(*parts):
     return os.path.abspath(os.path.join(*parts))
 

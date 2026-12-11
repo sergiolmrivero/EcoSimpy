@@ -28,14 +28,13 @@ class Schedule(object):
 
 
 # TODO: Definir a EventSchedule
-# TODO: Eventualmente, implementar o Agente para diferentes tipos de schd
-# TODO: Montar um modelo macroeconômico básico (Usando Hilder)
+# TODO: Eventualmente, implementar o Agente para diferentes tipos de schedule
 
 
 class EventSchedule(Schedule):
     """ An Event Schedule """
     def __init__(self, name, model):
-        """ PoolSchedule initialization """
+        """ EventSchedule initialization """
         super().__init__(name, model)
         self.events = dict()
 
@@ -48,35 +47,6 @@ class EventSchedule(Schedule):
                 no_of_steps,
                 run_nr):
         pass
-
-
-class PoolSchedule(Schedule):
-    """ A pool schedule """
-    def __init__(self, name, model):
-        """ PoolSchedule initialization """
-        super().__init__(name, model)
-        self.run_nr = " "
-        self.step = 0
-
-    def execute(self, scenario_name,
-                step_unit,
-                step_interval,
-                no_of_steps,
-                run_nr):
-        """ Executes the Pool Schedule """
-        self.run_nr = run_nr
-        self.scenario_name = scenario_name
-        self.status = "Scenario: " + self.scenario_name + " Run nr.: " + str(self.run_nr)        
-        if step_unit == 'step':
-            for this_step in trange(0, no_of_steps, step_interval, desc = self.status):
-                self.step = this_step
-                for agent_name, agent in self.model.agents.items():
-                    agent.dev_step(self.step)
-                for space_name, space in self.model.spaces.items():
-                    space.dev_update(self.step)
-        else:
-            raise Exception(step_unit,
-                            "is not valid as step unity")
 
 
 class MixedSchedule(Schedule):

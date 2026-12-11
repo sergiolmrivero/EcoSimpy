@@ -41,16 +41,10 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-    "requests",
     "numpy",
     "pandas",
-    "matplotlib",
-    "seaborn",
-    "scipy",
+    "pyarrow",
     "tqdm",
-    "sortedcontainers",
-    "altair",
-    "pyarrow"
 ]
 
 [project.urls]

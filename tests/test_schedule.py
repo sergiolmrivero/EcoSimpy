@@ -2,7 +2,7 @@
 """
 Tests for EcoSimpy.schedule
 
-Unit : Schedule, EventSchedule, PoolSchedule, MixedSchedule, ScheduleCreator
+Unit : Schedule, EventSchedule, MixedSchedule, ScheduleCreator
 """
 
 from types import SimpleNamespace
@@ -10,8 +10,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from EcoSimpy.schedule import (Schedule, EventSchedule, PoolSchedule,
-                               MixedSchedule, ScheduleCreator)
+from EcoSimpy.schedule import (Schedule, EventSchedule, MixedSchedule, ScheduleCreator)
 
 
 def _model(n_agents=2, n_spaces=1):
@@ -66,10 +65,10 @@ class TestEventSchedule:
 
 
 # ===========================================================================
-# PoolSchedule / MixedSchedule
+# MixedSchedule
 # ===========================================================================
 
-@pytest.mark.parametrize("cls", [PoolSchedule, MixedSchedule])
+@pytest.mark.parametrize("cls", [MixedSchedule])
 class TestStepSchedules:
     def test_init(self, cls):
         schd = cls("P", None)
@@ -145,13 +144,13 @@ class TestScheduleCreator:
         assert schd.name == "S"
         assert schd.model is model
 
-    @pytest.mark.parametrize("cls", [PoolSchedule, MixedSchedule, EventSchedule])
+    @pytest.mark.parametrize("cls", [MixedSchedule, EventSchedule])
     def test_each_type(self, cls):
         creator = ScheduleCreator(None, {"S": {"schedule_type": cls.__name__}})
         assert type(creator.provided_schedule) is cls
 
     def test_last_schedule_is_provided(self):
-        creator = ScheduleCreator(None, {"A": {"schedule_type": "PoolSchedule"},
+        creator = ScheduleCreator(None, {"A": {"schedule_type": "EventSchedule"},
                                          "B": {"schedule_type": "MixedSchedule"}})
         assert creator.provided_schedule.name == "B"
 

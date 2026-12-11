@@ -5,8 +5,6 @@ Definition of the class Scenario
 """
 import datetime as dt
 import concurrent.futures
-from altair import param
-from altair import param
 import numpy as np
 
 from EcoSimpy import agent

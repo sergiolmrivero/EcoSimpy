@@ -12,7 +12,7 @@ import EcoSimpy
 
 PUBLIC_NAMES = [
     "Simulation",
-    "Schedule", "EventSchedule", "PoolSchedule", "MixedSchedule", "ScheduleCreator",
+    "Schedule", "EventSchedule", "MixedSchedule", "ScheduleCreator",
     "Scenario", "ScenarioCreator",
     "Agent", "DiscreteEventAgent", "EventAgent", "AgentPopulationCreator", "AgentCreator",
     "Space", "SpaceCreator",

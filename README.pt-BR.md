@@ -2,12 +2,18 @@
 
 > Motor ABM para simulação econômica em Python
 
-[English](https://github.com/sergiolmrivero/EcoSimpy/blob/main/README.md) | **Português**
+[English](https://github.com/sergiolmrivero/EcoSimpy/blob/main/README.md) | **Português** · [Referência da API](https://github.com/sergiolmrivero/EcoSimpy/blob/main/docs/api.pt-BR.md)
 
 [![PyPI](https://img.shields.io/pypi/v/EcoSimpy)](https://pypi.org/project/EcoSimpy/)
 ![Python](https://img.shields.io/badge/python-%3E%3D3.13-blue)
 ![Licença](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-green)
 ![Status](https://img.shields.io/badge/status-alfa-orange)
+
+**Bibliotecas:**
+[![NumPy](https://img.shields.io/badge/NumPy-013243?logo=numpy&logoColor=white)](https://numpy.org/)
+[![pandas](https://img.shields.io/badge/pandas-150458?logo=pandas&logoColor=white)](https://pandas.pydata.org/)
+[![PyArrow](https://img.shields.io/badge/PyArrow-D22128?logo=apache&logoColor=white)](https://arrow.apache.org/docs/python/)
+[![tqdm](https://img.shields.io/badge/tqdm-FFC107)](https://tqdm.github.io/)
 
 O EcoSimpy executa, em lote, **simulações baseadas em agentes (ABM)**. Um modelo
 é descrito em arquivos JSON e implementado em dois módulos do usuário
@@ -26,6 +32,7 @@ cenários passo a passo e grava as variáveis observadas em arquivos **parquet**
 - [Testes](#testes)
 - [Publicação de versões](#publicação-de-versões)
 - [Licença](#licença)
+- [Referência da API](https://github.com/sergiolmrivero/EcoSimpy/blob/main/docs/api.pt-BR.md)
 
 ---
 
@@ -66,6 +73,12 @@ para o novo formato quando lidos:
 |------------|------------------------------|
 | **Antigo** | listas                       |
 | **Novo**   | dicionários indexados por nome |
+
+As variáveis estocásticas descrevem sua distribuição pelo nome e pelos
+parâmetros (`{"distribution": "lognormal", "parameters": {"mean": 1.6, "sigma": 0.05}}`).
+Expressões como `"np.random.lognormal(1.6, 0.05)"` continuam funcionando, e
+`utils/convert_var_dist.py scenarios.json -o novo.json` (ou `--in-place`)
+as converte, conferindo que cada conversão sorteia os mesmos valores.
 
 ---
 
@@ -113,15 +126,19 @@ Ao final, os observadores fecham seus arquivos.
 
 ## Módulos
 
+A API completa (classes, métodos, parâmetros e formatos dos arquivos) está na
+[Referência da API](https://github.com/sergiolmrivero/EcoSimpy/blob/main/docs/api.pt-BR.md).
+
 | Módulo | Descrição |
 | ------ | --------- |
 | **`simulation`** | `Simulation`: lê `config.json`, `model.json` e `scenarios.json`, cria todos os componentes, executa os cenários e mantém os agentes por nome, por tipo e por papel (`agents_of_type`, `agents_of_role`, `enter_simulation`, `exit_simulation`, `mixed_agents`, `mixed_spaces`, ...). |
-| **`schedule`** | `Schedule` (interface) e suas implementações: `MixedSchedule` (agentes e espaços em ordem aleatória a cada passo), `PoolSchedule` (agentes e espaços na ordem de definição) e `EventSchedule` (reúne `Event`s por `event_id`; execução ainda não implementada). `ScheduleCreator` constrói o schedule de `model.json`. |
+| **`schedule`** | `Schedule` (interface) e suas implementações: `MixedSchedule` (agentes e espaços em ordem aleatória a cada passo) e `EventSchedule` (reúne `Event`s por `event_id`; execução ainda não implementada). `ScheduleCreator` constrói o schedule de `model.json`. |
 | **`scenario`** | `Scenario`: parâmetros (`no_of_runs`, `no_of_steps`, `step_unit`, `step_interval`, `reset_each_run` e quaisquer outros) e variáveis de um cenário. Inicializa as variáveis dos espaços (`spaces_init`, por nome ou tipo de espaço) e as variáveis dos agentes (`agents_init`, por tipo de agente) e executa as execuções. `ScenarioCreator` constrói os cenários de `scenarios.json`. |
 | **`agent`** | `Agent` (nome, tipo, papel, espaços, estado de vida, variáveis), `DiscreteEventAgent` (age uma vez por passo e informa os observadores de seu tipo e papel) e `EventAgent` (cria `Event`s para as ações de seus espaços). `AgentPopulationCreator` cria as populações de `model.json`, agrupadas por `agent_type` e `agent_role`; `AgentCreator` cria um único agente. |
 | **`space`** | `Space`: onde os agentes interagem (entrada, saída, atualização, variáveis e observadores). `SpaceCreator` constrói os espaços de `model.json`. |
 | **`event`** | `Event`: uma ação agendada (`time`, `priority`, `action`, `agent`, `args`, `kwargs`), ordenada por tempo e prioridade, com um `event_id` único; pode ser cancelada, desativada e executada. |
-| **`entityVars`** | `EntityVar`: definição de uma variável, determinística (`var_value`) ou estocástica (`var_dist`, uma expressão avaliada com numpy como `np`, p. ex. `"np.random.uniform(0, 1)"`). `EntityVarsCreator` cria as variáveis de um cenário para cada tipo de entidade. |
+| **`entityVars`** | `EntityVar`: definição de uma variável, determinística (`var_value`) ou estocástica (`var_dist`). Uma distribuição é descrita pelo nome e pelos parâmetros, p. ex. `{"distribution": "lognormal", "parameters": {"mean": 1.6, "sigma": 0.05}}`, e sorteada por `probDistributions` sem avaliar código; o formato antigo, uma expressão avaliada com numpy como `np` (p. ex. `"np.random.uniform(0, 1)"`), continua aceito. `EntityVarsCreator` cria as variáveis de um cenário para cada tipo de entidade. |
+| **`probDistributions`** | As distribuições de `var_dist` como funções, com os nomes de parâmetros de `np.random`: `normal`, `uniform`, `lognormal`, `exponential`, `beta`, `gamma`, `triangular`, `bernoulli`, `binomial`, `poisson`, `randint`, `choice`, `multinomial`. `generate_value(var_dist)` sorteia um valor; os parâmetros podem vir por nome (dict) ou por posição (lista). |
 | **`observer`** | `Observer`: registra as variáveis observadas dos agentes de um tipo e papel, ou de um espaço, em um arquivo parquet comprimido com zstd (`runs/<simulation>_<observer>_<time>.parquet`), gravado em blocos durante a simulação. `ObserverCreator` constrói os observadores: um por `agent_type` + `agent_role` e um por espaço com `has_observer: true`; as variáveis observadas são as que têm `observed: true` em `scenarios.json`. |
 | **`modelFormat`** | Normalização de `model.json` (schedule, espaços, agentes e parâmetros da simulação) para o formato de dicionário; papel padrão dos agentes (`DEFAULT_ROLE`) e agrupamento dos agentes por tipo e papel. |
 | **`scenarioFormat`** | Normalização de `scenarios.json` (parâmetros e variáveis de cenários, espaços e agentes) para o formato de dicionário. |
