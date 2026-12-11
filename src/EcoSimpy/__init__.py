@@ -116,7 +116,7 @@ make_config_json
 import datetime
 
 __title__ = 'EcoSimpy'
-__version__ = '0.2.0'
+__version__ = '0.3.0'
 __license__ = 'GPL-3.0'
 __copyright__ = 'Copyright %s Sergio Rivero' % datetime.date.today().year
 
