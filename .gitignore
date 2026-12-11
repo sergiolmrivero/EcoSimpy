@@ -205,3 +205,7 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# HTML exports (Quarto) of the design documents
+docs/design/*.html
+docs/design/*_files/
